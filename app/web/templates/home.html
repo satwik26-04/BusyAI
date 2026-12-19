@@ -23,12 +23,15 @@
       </a>
       <nav class="nav__links" aria-label="Primary">
         <a href="#pipeline">Pipeline</a>
-        <a href="#status">Status</a>
+        <a href="#try">Scenarios</a>
         <a href="/review">Review queue</a>
-        <a href="/docs">API</a>
+        <a href="/docs">Docs</a>
         <a href="https://github.com/satwik26-04/BusyAI" rel="noopener">Source</a>
       </nav>
-      <a class="btn" href="/docs">Open API docs</a>
+      <div class="nav__cta">
+        <a class="btn btn--ghost" href="/docs">Docs</a>
+        <a class="btn btn--primary" href="/demo">Live demo</a>
+      </div>
     </header>
 
     <main class="hero">
@@ -46,10 +49,16 @@
           <div class="pixels" aria-hidden="true">{% for _ in range(24) %}<i></i>{% endfor %}</div>
           <p>An agent that reads a free-text purchase request, checks it against policy and live tools, cites every claim, and hands anything risky to a human before it answers.</p>
         </div>
-        <a class="scroll" href="#pipeline">
-          See the pipeline
-          <svg viewBox="0 0 12 16" aria-hidden="true"><rect x=".5" y=".5" width="11" height="15" rx="5.5" fill="none" stroke="currentColor"/><path d="M6 4v4" stroke="currentColor" stroke-linecap="round"/></svg>
-        </a>
+        <div class="hero__cta">
+          <a class="btn btn--primary" href="/demo">
+            <span>Try it with a real request</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+          <a class="scroll" href="#pipeline">
+            See the pipeline
+            <svg viewBox="0 0 12 16" aria-hidden="true"><rect x=".5" y=".5" width="11" height="15" rx="5.5" fill="none" stroke="currentColor"/><path d="M6 4v4" stroke="currentColor" stroke-linecap="round"/></svg>
+          </a>
+        </div>
       </section>
 
       <div class="orb" aria-hidden="true">
@@ -58,7 +67,7 @@
         <div class="orb__shine"></div>
       </div>
 
-      <div class="gauge" id="status" aria-live="polite">
+      <div class="gauge" id="status" aria-live="polite" data-reveal>
         <svg class="gauge__ticks" viewBox="0 0 200 200" aria-hidden="true">
           {% for i in range(60) %}<line x1="100" y1="14" x2="100" y2="{{ 26 if i % 5 == 0 else 22 }}" transform="rotate({{ i * 6 }} 100 100)"/>{% endfor %}
         </svg>
@@ -66,7 +75,7 @@
         <div class="gauge__label">Checks passing</div>
       </div>
 
-      <aside class="cards" aria-label="Service overview">
+      <aside class="cards" aria-label="Service overview" data-reveal-stagger>
         <article class="card">
           <header class="card__head">
             <h2>Build progress</h2>
@@ -113,8 +122,8 @@
   </div>
 
   <section class="pipeline" id="pipeline">
-    <h2>Nine steps. Every answer passes the checks or a human.</h2>
-    <ol class="steps">
+    <h2 data-reveal>Nine steps. Every answer passes the checks or a human.</h2>
+    <ol class="steps" data-reveal-stagger>
       {% for name, text in steps %}
       <li class="step">
         <span class="step__n">{{ '%02d'|format(loop.index) }}</span>
@@ -123,9 +132,28 @@
       </li>
       {% endfor %}
     </ol>
+  </section>
+
+  <section class="tryit" id="try">
+    <div class="tryit__head" data-reveal>
+      <h2>Throw a real request at it.</h2>
+      <p>Seven scenarios, each taking a different path through the pipeline: auto-approval, a human pause, a currency conversion, a blocked vendor, a missing field, an injection attempt. Pick one, or write your own.</p>
+    </div>
+    <ul class="tryit__grid" data-reveal-stagger>
+      {% for s in scenarios %}
+      <li>
+        <a class="try" href="/demo?scenario={{ s.id }}">
+          <span class="try__title">{{ s.title }}</span>
+          <span class="try__text">{{ s.text | truncate(96) }}</span>
+          <span class="try__expect">{{ s.expect }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
     <footer class="foot">BusyAI v{{ version }} &middot; <a href="/healthz">/healthz</a> &middot; <a href="/readyz">/readyz</a></footer>
   </section>
 
   <script src="{{ url_for('static', path='js/status.js') }}?v={{ version }}" defer></script>
+  <script src="{{ url_for('static', path='js/reveal.js') }}?v={{ version }}" defer></script>
 </body>
 </html>

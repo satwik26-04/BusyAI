@@ -23,7 +23,7 @@ from app.graph import runtime
 from app.log import configure_logging, request_id_var
 from app.rag.embeddings import get_embedder
 from app.settings import Settings, get_settings
-from app.web import review
+from app.web import demo, review
 from app.web import routes as web
 
 logger = logging.getLogger("app.request")
@@ -61,6 +61,24 @@ def _recover(service: "runtime.AgentService") -> None:
         logger.exception("run recovery failed")
 
 
+API_DESCRIPTION = """
+BusyAI reads a free-text purchase request, plans, retrieves company policy, calls tools
+(currency, budget, vendor risk), drafts a cited decision, verifies it, and either finishes or
+pauses for a human reviewer.
+
+- **Project documentation:** [/docs](/docs)
+- **Live demo (no key needed):** [/demo](/demo)
+- **Reviewer queue:** [/review](/review)
+
+**Authentication.** `POST /requests` and `GET /requests/{run_id}` need `X-API-Key`.
+The approvals endpoints need `X-Reviewer-Key`. Admin endpoints need `X-Admin-Key`.
+
+**Errors.** Validation and HTTP errors use FastAPI's `{"detail": ...}`. Rate limits (`429`, with
+`Retry-After`) and unexpected failures use `{"error": {"code", "message", "request_id"}}`.
+Every response carries `X-Request-ID`, which is also the Langfuse trace id.
+"""
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -78,7 +96,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title=settings.app_name,
         version=__version__,
         summary="Turns a free-text business request into a validated JSON decision.",
+        description=API_DESCRIPTION,
         lifespan=lifespan,
+        # /docs is the project documentation page; the interactive reference lives here.
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
     )
     app.dependency_overrides[get_settings] = lambda: settings
     # Added before the request-context middleware, so that one stays outermost and a 429 still
@@ -134,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(approvals.router)
     app.include_router(web.router)
     app.include_router(review.router)
+    app.include_router(demo.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
 

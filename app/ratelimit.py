@@ -6,6 +6,7 @@ from settings and can be changed without code changes:
 
 - RATE_LIMIT_REQUESTS (default 10/minute) on POST /requests: each request costs model quota;
 - RATE_LIMIT_LOGIN (default 10/minute) on POST /review/login, per address: no key guessing;
+- RATE_LIMIT_DEMO (default 6/minute) per address on starting or answering a public demo run;
 - RATE_LIMIT_DEFAULT (default 120/minute) on every other route except health probes and static.
 """
 
@@ -22,7 +23,12 @@ from slowapi.util import get_remote_address
 from app.log import request_id_var
 from app.settings import Settings
 
-_limits = {"requests": "10/minute", "login": "10/minute", "default": "120/minute"}
+_limits = {
+    "requests": "10/minute",
+    "login": "10/minute",
+    "default": "120/minute",
+    "demo": "6/minute",
+}
 
 
 def _hash(value: str) -> str:
@@ -49,6 +55,9 @@ limiter = Limiter(
 
 requests_limit = limiter.limit(lambda: _limits["requests"])
 login_limit = limiter.limit(lambda: _limits["login"], key_func=address_key)
+# The public demo is keyed by address: visitors have no key.
+demo_limit = limiter.limit(lambda: _limits["demo"], key_func=address_key)
+demo_poll_limit = limiter.limit("240/minute", key_func=address_key)
 
 
 def exempt[F: Callable[..., Any]](fn: F) -> F:
@@ -63,6 +72,7 @@ def configure(settings: Settings) -> Limiter:
         requests=settings.rate_limit_requests,
         login=settings.rate_limit_login,
         default=settings.rate_limit_default,
+        demo=settings.rate_limit_demo,
     )
     limiter.enabled = settings.rate_limit_enabled
     limiter.reset()

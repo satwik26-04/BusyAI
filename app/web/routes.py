@@ -1,4 +1,7 @@
-"""Server-rendered pages (Jinja): the home page. Reviewer pages live in app.web.review."""
+"""Server-rendered pages (Jinja): home and project documentation.
+
+Reviewer pages live in app.web.review, the live demo in app.web.demo.
+"""
 
 from pathlib import Path
 
@@ -7,6 +10,8 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from app import __version__
+from app.api.deps import SettingsDep
+from app.web.scenarios import SCENARIOS
 
 router = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
@@ -46,5 +51,45 @@ async def home(request: Request) -> HTMLResponse:
             "steps": PIPELINE_STEPS,
             "milestones": MILESTONES,
             "current_milestone": CURRENT_MILESTONE,
+            "scenarios": SCENARIOS,
+        },
+    )
+
+
+DOC_SECTIONS = [
+    ("summary", "Summary"),
+    ("problem", "Problem and goals"),
+    ("try", "Try it"),
+    ("architecture", "System architecture"),
+    ("pipeline", "The agent pipeline"),
+    ("knowledge", "Knowledge base and retrieval"),
+    ("tools", "Tools"),
+    ("models", "Model layer"),
+    ("verification", "Verification"),
+    ("routing", "Routing and human review"),
+    ("security", "Security and hardening"),
+    ("evaluation", "Evaluation"),
+    ("observability", "Observability"),
+    ("deployment", "Deployment and delivery"),
+    ("performance", "Performance"),
+    ("stack", "Technology stack"),
+    ("api", "API overview"),
+    ("limitations", "Limitations and future work"),
+    ("layout", "Repository layout"),
+]
+# Measured results quoted on the documentation page (evals/ and scripts/ reproduce them).
+DOC_FACTS = {"tests": "200+", "recall": "1.00", "mrr": "0.96"}
+
+
+@router.get("/docs", response_class=HTMLResponse)
+async def docs(request: Request, settings: SettingsDep) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "docs.html",
+        {
+            "toc": DOC_SECTIONS,
+            "facts": DOC_FACTS,
+            "scenarios": SCENARIOS,
+            "open_until": settings.open_review_until if settings.review_is_open() else None,
         },
     )

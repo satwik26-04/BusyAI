@@ -22,15 +22,27 @@
       </a>
       <nav class="nav__links" aria-label="Primary">
         <a href="/review">Queue</a>
-        <a href="/docs">API</a>
+        <a href="/demo">Live demo</a>
+        <a href="/docs">Docs</a>
       </nav>
-      {% if reviewer %}
+      {% if guest %}
+      <div class="nav__who">
+        <span>Reviewing as <strong>{{ reviewer }}</strong></span>
+        <a class="btn btn--ghost" href="/review/login">Reviewer sign-in</a>
+      </div>
+      {% elif reviewer %}
       <form class="nav__who" method="post" action="/review/logout">
         <span>Signed in as <strong>{{ reviewer }}</strong></span>
         <button class="btn btn--ghost" type="submit">Sign out</button>
       </form>
       {% endif %}
     </header>
+    {% if open_until %}
+    <p class="banner" role="status">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span><strong>Open preview:</strong> anyone can review requests until {{ open_until.strftime('%d %B %Y, %H:%M UTC') }} ({{ days_left }} day{{ '' if days_left == 1 else 's' }} left). After that, the queue needs a reviewer key again.</span>
+    </p>
+    {% endif %}
     <main class="review">
       {% block content %}{% endblock %}
     </main>

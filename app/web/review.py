@@ -2,9 +2,14 @@
 
 Reviewers sign in with their reviewer key once; it is kept in an HttpOnly, SameSite=Strict cookie.
 Every POST also checks the Origin header, so another site cannot submit a decision.
+
+While `open_review_until` lies in the future, the pages are open to everyone: visitors act as
+"Guest reviewer" and also see public demo runs. Afterwards the key is required again.
 """
 
 import json
+import math
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from urllib.parse import urlparse
 
@@ -17,9 +22,12 @@ from app.api.deps import REVIEWER_COOKIE, SettingsDep, reviewer_for
 from app.graph.runtime import get_service
 from app.graph.service import AgentService, RunNotPendingError
 from app.ratelimit import login_limit
+from app.settings import Settings
 from app.web.routes import templates
 
 router = APIRouter(prefix="/review", include_in_schema=False)
+
+GUEST_REVIEWER = "Guest reviewer"
 
 
 def _service() -> AgentService:
@@ -30,7 +38,25 @@ def _service() -> AgentService:
 
 
 def _reviewer(request: Request, settings: SettingsDep) -> str | None:
-    return reviewer_for(settings, request.cookies.get(REVIEWER_COOKIE))
+    named = reviewer_for(settings, request.cookies.get(REVIEWER_COOKIE))
+    if named is None and settings.review_is_open():
+        return GUEST_REVIEWER
+    return named
+
+
+def _window(settings: Settings, reviewer: str | None) -> dict[str, Any]:
+    """Template values for the open-preview banner and the guest navigation."""
+    if not settings.review_is_open() or settings.open_review_until is None:
+        return {"open_until": None, "days_left": 0, "guest": False}
+    until = settings.open_review_until
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    seconds = (until - datetime.now(UTC)).total_seconds()
+    return {
+        "open_until": until,
+        "days_left": max(1, math.ceil(seconds / 86400)),
+        "guest": reviewer == GUEST_REVIEWER,
+    }
 
 
 def _check_origin(request: Request) -> None:
@@ -44,15 +70,34 @@ def queue(request: Request, settings: SettingsDep) -> Response:
     reviewer = _reviewer(request, settings)
     if reviewer is None:
         return templates.TemplateResponse(
-            request, "review_login.html", {"configured": bool(settings.reviewers), "error": None}
+            request,
+            "review_login.html",
+            {"configured": bool(settings.reviewers), "error": None, **_window(settings, None)},
         )
     service = _service()
-    pending = [summarize(r) for r in service.store.list_runs("pending_approval", 100)]
-    recent = [r for r in service.store.list_runs(None, 25) if r.status != "pending_approval"][:10]
+    # Demo runs belong to demo visitors; real reviewers see them only during the open preview.
+    hide = None if settings.review_is_open() else "demo"
+    waiting = service.store.list_runs("pending_approval", 100, exclude_label=hide)
+    pending = [summarize(r) for r in waiting]
+    recent = [
+        r
+        for r in service.store.list_runs(None, 25, exclude_label=hide)
+        if r.status != "pending_approval"
+    ][:10]
     return templates.TemplateResponse(
         request,
         "review_list.html",
-        {"reviewer": reviewer, "pending": pending, "recent": recent},
+        {"reviewer": reviewer, "pending": pending, "recent": recent, **_window(settings, reviewer)},
+    )
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, settings: SettingsDep) -> Response:
+    """Sign in with a named key, also during the open preview."""
+    return templates.TemplateResponse(
+        request,
+        "review_login.html",
+        {"configured": bool(settings.reviewers), "error": None, **_window(settings, None)},
     )
 
 
@@ -66,7 +111,11 @@ def login(
         return templates.TemplateResponse(
             request,
             "review_login.html",
-            {"configured": bool(settings.reviewers), "error": "That reviewer key is not valid."},
+            {
+                "configured": bool(settings.reviewers),
+                "error": "That reviewer key is not valid.",
+                **_window(settings, None),
+            },
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
     response = RedirectResponse("/review", status_code=status.HTTP_303_SEE_OTHER)
@@ -99,7 +148,9 @@ def detail(run_id: str, request: Request, settings: SettingsDep) -> Response:
     if rec is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
     return templates.TemplateResponse(
-        request, "review_detail.html", _context(service, rec, reviewer)
+        request,
+        "review_detail.html",
+        {**_context(service, rec, reviewer), **_window(settings, reviewer)},
     )
 
 

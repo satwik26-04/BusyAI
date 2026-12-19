@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live demo · BusyAI</title>
+  <meta name="description" content="Send a purchase request to the real BusyAI agent and watch it plan, research, cite and decide. Then play the human reviewer.">
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}?v={{ version }}">
+</head>
+<body class="demo-body">
+  <div class="frame frame--demo">
+    <div class="glow glow--top" aria-hidden="true"></div>
+    <div class="glow glow--bottom" aria-hidden="true"></div>
+
+    <header class="nav">
+      <a class="logo" href="/" aria-label="BusyAI home">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="currentColor"/><path d="M20 6c1.2 7.6 6.4 12.8 14 14-7.6 1.2-12.8 6.4-14 14-1.2-7.6-6.4-12.8-14-14 7.6-1.2 12.8-6.4 14-14Z" fill="#0d0b09"/></svg>
+        <span>BusyAI</span>
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="/#pipeline">How it works</a>
+        <a href="/docs">Docs</a>
+        <a href="https://github.com/satwik26-04/BusyAI" rel="noopener">Source</a>
+      </nav>
+      <a class="btn btn--ghost" href="/">Back to site</a>
+    </header>
+
+    <section class="demo-intro" data-reveal>
+      <span class="tag"><span class="live-dot" aria-hidden="true"></span>Live demo &middot; real models</span>
+      <h1 class="demo-title">Send a request.<br><span>Watch it decide.</span></h1>
+      <p class="demo-lede">This runs the production agent on real language models, the same pipeline the API uses. Pick a scenario or write your own purchase request. Anything risky pauses for a human, and that human is you.</p>
+      <ul class="demo-facts">
+        <li>No sign-up</li>
+        <li>No purchase orders are created</li>
+        <li>About 10 to 40 seconds a run</li>
+      </ul>
+    </section>
+
+    {% if not available %}
+    <section class="panel panel--action demo-offline" data-reveal>
+      <h2 class="panel__h2">The live demo is resting right now</h2>
+      <p class="muted">The model keys or the database are not connected on this server, so requests cannot run. The <a href="/docs">project documentation</a> and the <a href="https://github.com/satwik26-04/BusyAI#demo-script">demo script</a> show what a run returns.</p>
+    </section>
+    {% endif %}
+
+    <main class="demo" id="demo" data-available="{{ 'true' if available else 'false' }}">
+      <section class="panel demo-compose" data-reveal>
+        <div class="panel__head">
+          <h2 class="panel__h2">1 &middot; Choose a request</h2>
+          <span class="muted demo-quota" data-bind="quota">{{ remaining }} runs left today</span>
+        </div>
+        <div class="scenarios" role="list">
+          {% for s in scenarios %}
+          <button class="scenario" type="button" role="listitem" data-scenario="{{ s.id }}" data-text="{{ s.text }}" aria-pressed="false">
+            <span class="scenario__title">{{ s.title }}</span>
+            <span class="scenario__expect">{{ s.expect }}</span>
+          </button>
+          {% endfor %}
+        </div>
+        <form class="form demo-form" id="demo-form">
+          <label for="demo-text">Purchase request <span class="muted">(edit it, or write your own)</span></label>
+          <textarea id="demo-text" name="text" rows="4" minlength="10" maxlength="1500" required placeholder="e.g. 5 monitors from Altora Systems, 1,200 EUR, by 2027-02-01, cost center CC-1001.">{{ scenarios[0].text }}</textarea>
+          <div class="demo-form__row">
+            <button class="btn btn--primary" type="submit" {{ '' if available else 'disabled' }}>
+              <span>Run the agent</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <span class="muted demo-hint">Vendors in the knowledge base: Altora Systems, Quillon Software, NovaByte Hardware, Kestrel Office Supply, Redmark Logistics.</span>
+          </div>
+          <p class="form__error" data-bind="form-error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section class="panel demo-track" aria-live="polite" data-reveal>
+        <div class="panel__head">
+          <h2 class="panel__h2">2 &middot; Watch the pipeline</h2>
+          <span class="pill" data-bind="run-status">idle</span>
+        </div>
+        <ol class="track" data-bind="track">
+          <li data-stage="parse"><b>Parse</b><span>Turn the text into a typed request</span></li>
+          <li data-stage="plan"><b>Plan</b><span>Pick the documents and tools it needs</span></li>
+          <li data-stage="research"><b>Research</b><span>Search policy, call currency, budget and risk tools</span></li>
+          <li data-stage="draft"><b>Draft</b><span>Write a decision where every claim has a citation</span></li>
+          <li data-stage="verify"><b>Verify</b><span>Schema, citations, numbers and groundedness checks</span></li>
+          <li data-stage="route"><b>Route</b><span>Clean drafts go on; risky ones pause for a person</span></li>
+          <li data-stage="review"><b>Human review</b><span>Only when something needs a second look</span></li>
+          <li data-stage="done"><b>Done</b><span>Final JSON decision, stored with an audit trail</span></li>
+        </ol>
+        <p class="demo-wait muted" data-bind="wait" hidden>Free model tiers can be slow on the first run. Hang on, it is still working.</p>
+      </section>
+    </main>
+
+    <section class="demo-result" id="result" data-bind="result" hidden>
+      <section class="panel panel--action demo-you" data-bind="you" hidden>
+        <span class="tag tag--small">Your turn</span>
+        <h2 class="panel__h2" data-bind="you-title">You are the reviewer</h2>
+        <p class="muted" data-bind="you-sub"></p>
+        <ul class="why" data-bind="you-reasons"></ul>
+        <form class="form" data-bind="you-form"></form>
+      </section>
+
+      <div class="review-grid">
+        <section class="panel demo-decision">
+          <h2 class="panel__h2">Decision</h2>
+          <div data-bind="decision"><p class="muted">The draft appears here once the agent has written it.</p></div>
+        </section>
+        <section class="panel">
+          <h2 class="panel__h2">Checks</h2>
+          <div data-bind="checks"><p class="muted">Checks run right after the draft.</p></div>
+        </section>
+      </div>
+
+      <div class="review-grid">
+        <section class="panel">
+          <h2 class="panel__h2">Tool calls <span class="count" data-bind="tools-count">0</span></h2>
+          <div data-bind="tools"><p class="muted">No tools called yet.</p></div>
+        </section>
+        <section class="panel">
+          <h2 class="panel__h2">Sources <span class="count" data-bind="sources-count">0</span></h2>
+          <div data-bind="sources"><p class="muted">No sources retrieved yet.</p></div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <details class="raw">
+          <summary>Raw JSON for this run</summary>
+          <pre class="source__body" data-bind="raw"></pre>
+        </details>
+      </section>
+    </section>
+
+    <footer class="foot demo-foot">Demo runs are rate limited and kept apart from real requests. BusyAI v{{ version }} &middot; <a href="/">Home</a> &middot; <a href="/docs">Docs</a></footer>
+  </div>
+
+  <script src="{{ url_for('static', path='js/reveal.js') }}?v={{ version }}" defer></script>
+  <script src="{{ url_for('static', path='js/demo.js') }}?v={{ version }}" defer></script>
+</body>
+</html>

@@ -19,7 +19,8 @@ def test_static_assets_are_served(client: TestClient) -> None:
 
 
 def test_openapi_docs_available(client: TestClient) -> None:
-    assert client.get("/docs").status_code == 200
+    assert client.get("/api/docs").status_code == 200
+    assert "The agent pipeline" in client.get("/docs").text
     paths = client.get("/openapi.json").json()["paths"]
     assert "/healthz" in paths
     assert "/" not in paths  # web pages stay out of the API schema

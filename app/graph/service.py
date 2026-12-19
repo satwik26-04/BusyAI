@@ -66,7 +66,9 @@ class RunStore(Protocol):
     ) -> None: ...
     def dead_letter(self, run_id: str, stage: str, exc: BaseException) -> None: ...
     def stale_running(self, older_than_s: int) -> list[str]: ...
-    def list_runs(self, status: RunStatus | None, limit: int) -> list[RunRecord]: ...
+    def list_runs(
+        self, status: RunStatus | None, limit: int, exclude_label: str | None = None
+    ) -> list[RunRecord]: ...
     def audit(self, entry: "AuditEntry") -> None: ...
     def audit_trail(self, run_id: str) -> list["AuditEntry"]: ...
 
@@ -174,12 +176,16 @@ class PgRunStore:
         )
         return [r["run_id"] for r in rows]
 
-    def list_runs(self, status: RunStatus | None, limit: int) -> list[RunRecord]:
+    def list_runs(
+        self, status: RunStatus | None, limit: int, exclude_label: str | None = None
+    ) -> list[RunRecord]:
         rows = pool.run(
             lambda conn: conn.execute(
                 f"SELECT {self.COLUMNS} FROM runs "  # noqa: S608 - fixed column list
-                "WHERE (%(s)s::text IS NULL OR status = %(s)s) ORDER BY updated_at DESC LIMIT %(n)s",
-                {"s": status, "n": limit},
+                "WHERE (%(s)s::text IS NULL OR status = %(s)s) "
+                "AND (%(x)s::text IS NULL OR api_key_label <> %(x)s) "
+                "ORDER BY updated_at DESC LIMIT %(n)s",
+                {"s": status, "n": limit, "x": exclude_label},
             ).fetchall()
         )
         return [RunRecord(**r) for r in rows]
@@ -260,8 +266,14 @@ class MemoryRunStore:
             if r.status == "running" and (now - r.updated_at).total_seconds() > older_than_s
         ]
 
-    def list_runs(self, status: RunStatus | None, limit: int) -> list[RunRecord]:
-        rows = [r for r in self.runs.values() if status is None or r.status == status]
+    def list_runs(
+        self, status: RunStatus | None, limit: int, exclude_label: str | None = None
+    ) -> list[RunRecord]:
+        rows = [
+            r
+            for r in self.runs.values()
+            if (status is None or r.status == status) and r.api_key_label != exclude_label
+        ]
         return sorted(rows, key=lambda r: r.updated_at, reverse=True)[:limit]
 
     def audit(self, entry: AuditEntry) -> None:
