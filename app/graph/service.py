@@ -8,7 +8,8 @@ after a restart because both live in Postgres.
 import logging
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal, Protocol
@@ -19,6 +20,8 @@ from psycopg.types.json import Jsonb
 from app.db import pool
 from app.graph.state import RunStatus
 from app.llm.client import LLMUnavailableError
+from app.log import request_id_var
+from app.observability import Tracer, trace_id_for
 
 logger = logging.getLogger(__name__)
 
@@ -280,11 +283,13 @@ class AgentService:
         store: RunStore,
         models_available: Callable[[], bool] = lambda: True,
         notify: Callable[[RunRecord], None] | None = None,
+        tracer: Tracer | None = None,
     ) -> None:
         self.graph = graph
         self.store = store
         self.models_available = models_available
         self.notify = notify
+        self.tracer = tracer
         self._pending_inputs: dict[str, dict[str, Any]] = {}  # runs started in the background
 
     @staticmethod
@@ -362,6 +367,15 @@ class AgentService:
                 after={"status": after.status, "decision": after_draft},
             )
         )
+        if self.tracer is not None and before.get("kind") == "review":
+            value = {"approve": 1.0, "edit": 0.5, "reject": 0.0}.get(str(answer.get("action")))
+            if value is not None:
+                self.tracer.score(
+                    "reviewer_agreement",
+                    value,
+                    session_id=run_id,
+                    comment=f"{answer['reviewer']}: {answer.get('action')}",
+                )
         return after
 
     def recover(self, older_than_s: int = 120) -> list[str]:
@@ -381,11 +395,70 @@ class AgentService:
             resumed.append(run_id)
         return resumed
 
+    @contextmanager
+    def _traced(self, run_id: str, stage: str) -> Iterator[tuple[str | None, list[Any]]]:
+        """Open a Langfuse trace for this step of the run; yields (trace id, graph callbacks)."""
+        if self.tracer is None:
+            yield None, []
+            return
+        rec = self.store.get(run_id)
+        trace_id = trace_id_for(request_id_var.get())
+        try:
+            ctx = self.tracer.run(
+                name=f"purchase-request:{stage}",
+                trace_id=trace_id,
+                session_id=run_id,
+                user_id=rec.api_key_label if rec else "unknown",
+                metadata={"stage": stage, "run_id": run_id},
+            )
+            callbacks = ctx.__enter__()
+        except Exception:
+            logger.exception("tracing disabled for this run", extra={"run_id": run_id})
+            yield None, []
+            return
+        try:
+            yield trace_id, list(callbacks)
+        finally:
+            ctx.__exit__(None, None, None)
+            self.tracer.flush()
+
+    def _score_trace(self, trace_id: str, values: dict[str, Any]) -> None:
+        if self.tracer is None:
+            return
+        checks = values.get("checks") or {}
+        score = (checks.get("groundedness") or {}).get("score")
+        if score is not None:
+            self.tracer.score("groundedness", float(score), trace_id=trace_id)
+        if "passed" in checks:
+            self.tracer.score("checks_passed", float(bool(checks["passed"])), trace_id=trace_id)
+        if route := values.get("route"):
+            self.tracer.score(
+                "needs_human",
+                float(route.get("mode") == "human"),
+                trace_id=trace_id,
+                comment="; ".join(route.get("reasons") or [])[:500] or None,
+            )
+
     def _drive(self, run_id: str, payload: Any, stage: str) -> RunRecord:
+        with self._traced(run_id, stage) as (trace_id, callbacks):
+            rec = self._drive_inner(run_id, payload, stage, callbacks)
+            if trace_id is not None:
+                try:
+                    values = self.graph.get_state(self._config(run_id)).values
+                    self._score_trace(trace_id, values)
+                except Exception:
+                    logger.warning("trace scoring failed", extra={"run_id": run_id})
+        return rec
+
+    def _drive_inner(
+        self, run_id: str, payload: Any, stage: str, callbacks: list[Any]
+    ) -> RunRecord:
         config = self._config(run_id)
+        if callbacks:
+            config["callbacks"] = callbacks
         try:
             self.graph.invoke(payload, config)
-            snapshot = self.graph.get_state(config)
+            snapshot = self.graph.get_state(self._config(run_id))
         except LLMUnavailableError as exc:
             self._fail(
                 run_id,

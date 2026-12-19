@@ -1,0 +1,87 @@
+name: Nightly evals (real models)
+
+# The pull-request gate uses the oracle model, so it costs no quota. This run uses the real
+# fallback chain on a subset of the golden set, adds Ragas metrics, and records the run on the
+# Langfuse dataset. It needs the model and Langfuse keys as repository secrets.
+on:
+  schedule:
+    - cron: "30 2 * * *" # 02:30 UTC daily
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Number of golden cases (0 = all 52; mind the free-tier daily limits)"
+        default: "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-nightly
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.11.18"
+
+jobs:
+  live-evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: busyai
+          POSTGRES_PASSWORD: busyai
+          POSTGRES_DB: busyai_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U busyai"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://busyai:busyai@localhost:5432/busyai_test
+      FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.cache/fastembed
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_HOST: https://jp.cloud.langfuse.com
+    steps:
+      - name: Check that model keys are configured
+        id: keys
+        run: |
+          if [ -z "$GEMINI_API_KEY$GROQ_API_KEY$OPENROUTER_API_KEY" ]; then
+            echo "::notice::No model API keys in repository secrets; skipping the live eval."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.keys.outputs.skip != 'true'
+      - uses: astral-sh/setup-uv@v6
+        if: steps.keys.outputs.skip != 'true'
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install Python and dependencies (with the evals group)
+        if: steps.keys.outputs.skip != 'true'
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group evals
+      - name: Cache embedding model
+        if: steps.keys.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .cache/fastembed
+          key: fastembed-bge-small-en-v1.5
+      - name: Agent eval with real models, Ragas and Langfuse
+        if: steps.keys.outputs.skip != 'true'
+        run: |
+          FLAGS="--llm chain --limit ${{ inputs.limit || '15' }} --ragas"
+          if [ -n "$LANGFUSE_PUBLIC_KEY" ]; then FLAGS="$FLAGS --langfuse"; fi
+          uv run python -m evals.agent $FLAGS
+      - name: Upload eval reports
+        if: always() && steps.keys.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-eval-reports
+          path: evals/reports/
+          if-no-files-found: ignore

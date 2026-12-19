@@ -1,7 +1,8 @@
 """Numbers and entities check. Plain code, no model, so it cannot hallucinate.
 
-Every amount, date, currency code and known vendor name in the draft must appear in (or be
-derived from) the parsed request, the tool outputs, the computed facts or the retrieved text.
+Every amount, date, currency code, known vendor name and company-like name ("Zentrix Computers",
+"Foo GmbH") in the draft must appear in (or be derived from) the parsed request, the tool outputs,
+the computed facts or the retrieved text.
 
 Deliberate leniencies, each documented so the rule stays predictable:
 - integers 0..10 are ignored (counts like "two quotes", list numbering);
@@ -17,6 +18,13 @@ from typing import Any
 NUMBER = re.compile(r"(?<![\w.\-/])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?([kKmM])\b)?(?![\w\-/])")
 ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 CURRENCY = re.compile(r"\b(EUR|USD|GBP|CHF|SEK|PLN|JPY|DKK|NOK|CZK|CAD|AUD|CNY|INR)\b")
+# One to three capitalised words followed by a word that usually ends a company name.
+COMPANY = re.compile(
+    r"\b((?:[A-Z][\w&'-]*\s){1,3}(?:Systems|Computers|Hardware|Software|Logistics|Supply|"
+    r"Supplies|Solutions|Services|Technologies|Group|Corp|Corporation|Inc|Ltd|LLC|GmbH|AG|"
+    r"Events|Labs|Partners|Consulting|Holdings))\b"
+)
+OWN_COMPANY = "brightwell analytics"
 SMALL_INT_MAX = 10
 REL_TOL = 0.005
 
@@ -138,6 +146,19 @@ def check_numbers(
         supported = any(a.casefold() in evidence_text for a in aliases)
         if mentioned and not supported:
             report.unsupported_vendors.append(canonical)
+    known = {a.casefold() for aliases in known_vendors.values() for a in aliases}
+    known |= {c.casefold() for c in known_vendors}
+    for m in COMPANY.finditer(text):
+        name = m.group(1)
+        folded = name.casefold()
+        if (
+            folded in evidence_text
+            or OWN_COMPANY in folded
+            or any(k in folded or folded in k for k in known)
+            or name in report.unsupported_vendors
+        ):
+            continue
+        report.unsupported_vendors.append(name)
 
     amount = draft.get("amount_eur")
     expected = facts.get("amount_eur")

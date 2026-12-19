@@ -15,6 +15,7 @@ dependencies = [
     "langchain-groq>=1.2.1",
     "langchain-ollama>=1.2.0",
     "langchain-openai>=1.8.11",
+    "langfuse>=5.3",
     "langgraph>=1.3.5",
     "langgraph-checkpoint-postgres>=3.3.0",
     "psycopg-pool>=3.3.4",
@@ -48,7 +49,12 @@ ignore = ["S101", "E501"]  # the formatter owns line length; long SQL and docstr
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app", "tests", "evals"]
+files = ["app", "tests", "evals", "scripts"]
+
+[[tool.mypy.overrides]]
+# Optional eval dependency (uv sync --group evals); CI type-checks without it.
+module = ["ragas", "ragas.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -62,4 +68,7 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
+]
+evals = [
+    "ragas>=0.4.4",
 ]

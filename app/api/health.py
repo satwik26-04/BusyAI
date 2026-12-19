@@ -6,6 +6,7 @@
   holds traffic until the database answers.
 """
 
+import os
 import time
 from typing import Literal
 
@@ -33,6 +34,12 @@ class Check(BaseModel):
 class Health(BaseModel):
     status: Literal["ok"]
     version: str
+    commit: str | None = None
+
+
+def build_commit() -> str | None:
+    """The git commit of this build: Render sets RENDER_GIT_COMMIT, CI images set GIT_SHA."""
+    return os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_SHA") or None
 
 
 class Readiness(BaseModel):
@@ -44,7 +51,7 @@ class Readiness(BaseModel):
 
 @router.get("/healthz", response_model=Health)
 async def healthz() -> Health:
-    return Health(status="ok", version=__version__)
+    return Health(status="ok", version=__version__, commit=build_commit())
 
 
 def check_database(settings: Settings) -> tuple[Check, Check]:
