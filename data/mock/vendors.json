@@ -1,0 +1,74 @@
+{
+  "vendors": [
+    {
+      "id": "V-1001",
+      "name": "Altora Systems",
+      "legal_name": "Altora Systems B.V.",
+      "aliases": ["Altora"],
+      "category": "IT hardware",
+      "status": "approved",
+      "risk_rating": "low",
+      "risk_score": 12,
+      "watch_list": false,
+      "framework_agreement": "FA-2026-014",
+      "invoice_currency": "EUR",
+      "notes": "Framework vendor for IT hardware; 97% on-time delivery in 2026."
+    },
+    {
+      "id": "V-1002",
+      "name": "NovaByte Hardware",
+      "legal_name": "NovaByte Hardware Ltd",
+      "aliases": ["NovaByte", "Nova Byte"],
+      "category": "IT hardware",
+      "status": "approved",
+      "risk_rating": "medium",
+      "risk_score": 48,
+      "watch_list": true,
+      "framework_agreement": null,
+      "invoice_currency": "GBP",
+      "notes": "On watch list since September 2026 after three late deliveries."
+    },
+    {
+      "id": "V-1003",
+      "name": "Kestrel Office Supply",
+      "legal_name": "Kestrel Office Supply GmbH",
+      "aliases": ["Kestrel"],
+      "category": "Office furniture and supplies",
+      "status": "approved",
+      "risk_rating": "low",
+      "risk_score": 9,
+      "watch_list": false,
+      "framework_agreement": "FA-2025-031",
+      "invoice_currency": "EUR",
+      "notes": "Framework vendor for office furniture and supplies."
+    },
+    {
+      "id": "V-1004",
+      "name": "Quillon Software",
+      "legal_name": "Quillon Software Inc.",
+      "aliases": ["Quillon"],
+      "category": "Analytics SaaS",
+      "status": "approved",
+      "risk_rating": "low",
+      "risk_score": 15,
+      "watch_list": false,
+      "framework_agreement": "FA-2026-007",
+      "invoice_currency": "USD",
+      "notes": "Framework vendor for analytics SaaS; DPA signed March 2026."
+    },
+    {
+      "id": "V-1005",
+      "name": "Redmark Logistics",
+      "legal_name": "Redmark Logistics S.R.L.",
+      "aliases": ["Redmark"],
+      "category": "Freight and logistics",
+      "status": "blocked",
+      "risk_rating": "blocked",
+      "risk_score": 95,
+      "watch_list": true,
+      "framework_agreement": null,
+      "invoice_currency": "EUR",
+      "notes": "Blocked since 14 October 2026 pending a compliance investigation."
+    }
+  ]
+}

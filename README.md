@@ -4,7 +4,7 @@ An agentic AI workflow that reads a business request, reasons over several steps
 
 The demo use case is a purchase request assistant: "We need 40 laptops from Vendor X for about 30,000 EUR, delivered by March" goes in, and a validated, cited JSON decision comes out, or the run pauses for a human reviewer. See the full [implementation plan](docs/implementation-plan.md).
 
-**Status:** milestone 2 of 7 (knowledge base). The service runs, checks Neon, and serves hybrid search over the synthetic knowledge base; the agent itself arrives in milestones 3 to 5.
+**Status:** milestone 3 of 7 (tools). The service serves hybrid search over the synthetic knowledge base and exposes the agent's tools; the agent graph arrives in milestone 4.
 
 ## Run it locally
 
@@ -38,6 +38,21 @@ Or over HTTP with the admin key: `POST /admin/ingest` and `GET /admin/search?q=.
 
 Retrieval is hybrid: pgvector cosine similarity plus Postgres full-text search, fused with Reciprocal Rank Fusion. Every hit carries its cosine similarity for the abstain rule (below `ABSTAIN_SIMILARITY`, default 0.55, the agent will say it lacks information).
 
+## Tools
+
+Typed functions the agent calls through one runner ([app/tools/](app/tools/)). Each has a Pydantic input and output schema.
+
+| Tool | What it does | Side effect |
+| --- | --- | --- |
+| `convert_currency` | ECB reference rate from the free [Frankfurter](https://frankfurter.dev) API, cached for an hour. `FX_MODE=fixture` uses fixed rates for tests and evals | No |
+| `get_budget` | Annual budget, spent, committed and remaining for a cost center (mock budget service) | No |
+| `check_vendor_risk` | Approval status, risk rating, watch list and framework agreement (mock vendor service). Unknown names are reported as needing onboarding, never guessed | No |
+| `create_purchase_order` | Writes a PO with an idempotency key, so a retried or resumed run never creates two | **Yes: needs a human approval** |
+
+The runner never raises: every call returns a `ToolOutcome` with `ok`, `output` or `error`, so the agent can be told a tool failed. It enforces a 10 s timeout per call, 2 retries with jittered backoff for read-only tools (side-effect tools are never retried), and a circuit breaker that opens after 5 consecutive failures and half-opens after 30 s. Approval-gated tools are refused without an approval, in the runner and again inside the tool.
+
+The mock services are also available over HTTP (header `X-API-Key`): `GET /internal/budgets/{cost_center}`, `GET /internal/vendors/risk?name=`, `GET /internal/fx?amount=&from=&to=`.
+
 ## Checks
 
 ```bash
@@ -68,14 +83,16 @@ All settings come from environment variables (see [.env.example](.env.example)).
 
 ```text
 app/
-  api/        # FastAPI routes: health, admin (requests and approvals later)
+  api/        # FastAPI routes: health, admin, internal tools (requests and approvals later)
   db/         # connection pool, Alembic migrations
   rag/        # chunking, embeddings, ingestion, hybrid retrieval
+  tools/      # tool specs, runner (timeouts, retries, circuit breaker)
   web/        # Jinja templates and static assets
   log.py      # JSON logs with a per-request id
   settings.py # pydantic-settings config
   main.py     # app factory, request-id middleware, error envelope
 data/kb/      # synthetic knowledge base
+data/mock/    # mock budget, vendor and FX data behind the tools
 evals/        # eval sets, runners, thresholds
 tests/        # unit tests; tests/integration needs a database
 docs/implementation-plan.md

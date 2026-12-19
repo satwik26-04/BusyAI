@@ -1,0 +1,11 @@
+{
+  "fiscal_year": 2026,
+  "currency": "EUR",
+  "cost_centers": {
+    "CC-1001": {"name": "IT Operations", "owner": "Head of IT Operations", "annual_budget": 420000, "spent": 236500, "committed": 18000},
+    "CC-1002": {"name": "Engineering", "owner": "VP Engineering", "annual_budget": 310000, "spent": 255400, "committed": 12600},
+    "CC-2001": {"name": "Marketing", "owner": "Head of Marketing", "annual_budget": 150000, "spent": 138200, "committed": 3300},
+    "CC-3001": {"name": "Facilities", "owner": "Facilities Manager", "annual_budget": 200000, "spent": 128000, "committed": 12000},
+    "CC-4001": {"name": "Finance", "owner": "Finance Director", "annual_budget": 90000, "spent": 71500, "committed": 3500}
+  }
+}
