@@ -1,0 +1,6 @@
+{
+  "retrieval": {
+    "recall_at_5": 0.85,
+    "mrr": 0.8
+  }
+}

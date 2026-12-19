@@ -2,20 +2,22 @@
 
 - `/healthz`: the process is up. Never touches dependencies, so Render does not restart a healthy
   container just because Neon is waking up.
-- `/readyz`: dependencies are reachable. Returns 503 when a required check fails, so Render holds
-  traffic until the database answers.
+- `/readyz`: dependencies are reachable. Returns 503 when a configured dependency fails, so Render
+  holds traffic until the database answers.
 """
 
-import asyncio
 import time
-from typing import Annotated, Literal
+from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Response, status
+from psycopg_pool import PoolTimeout
 from pydantic import BaseModel
 
 from app import __version__
-from app.settings import Settings, get_settings
+from app.api.deps import SettingsDep
+from app.db import pool
+from app.settings import Settings
 
 router = APIRouter(tags=["health"])
 
@@ -45,22 +47,30 @@ async def healthz() -> Health:
     return Health(status="ok", version=__version__)
 
 
-async def check_database(settings: Settings) -> Check:
-    if settings.database_url is None:
-        return Check(status="not_configured", detail="DATABASE_URL is not set")
+def check_database(settings: Settings) -> tuple[Check, Check]:
+    """Returns (database, knowledge_base) checks from a single round trip."""
+    if settings.database_url is None or not pool.pool_is_open():
+        missing = Check(status="not_configured", detail="DATABASE_URL is not set")
+        return missing, Check(status="not_configured", detail="No database")
     started = time.perf_counter()
     try:
-        async with asyncio.timeout(settings.db_connect_timeout_s):
-            conn = await psycopg.AsyncConnection.connect(
-                settings.database_url.get_secret_value(),
-                connect_timeout=int(settings.db_connect_timeout_s),
-            )
-            async with conn:
-                await conn.execute("SELECT 1")
-    except (TimeoutError, psycopg.Error) as exc:
+        row = pool.run(
+            lambda conn: conn.execute(
+                "SELECT CASE WHEN to_regclass('kb_chunks') IS NULL THEN -1 "
+                "ELSE (SELECT count(*) FROM kb_chunks) END AS n"
+            ).fetchone()
+        )
+    except (psycopg.Error, PoolTimeout) as exc:
         # Report the error class only: driver messages can echo the host or user name.
-        return Check(status="fail", detail=type(exc).__name__)
-    return Check(status="ok", latency_ms=round((time.perf_counter() - started) * 1000, 1))
+        failed = Check(status="fail", detail=type(exc).__name__)
+        return failed, Check(status="not_configured", detail="Database unreachable")
+    db = Check(status="ok", latency_ms=round((time.perf_counter() - started) * 1000, 1))
+    n = int(row["n"]) if row else -1
+    if n <= 0:
+        kb = Check(status="not_configured", detail="No chunks indexed; run ingest")
+    else:
+        kb = Check(status="ok", detail=f"{n} chunks indexed")
+    return db, kb
 
 
 def check_models(settings: Settings) -> Check:
@@ -72,15 +82,10 @@ def check_models(settings: Settings) -> Check:
 
 
 @router.get("/readyz", response_model=Readiness)
-async def readyz(
-    response: Response, settings: Annotated[Settings, Depends(get_settings)]
-) -> Readiness:
-    checks = {
-        "database": await check_database(settings),
-        "models": check_models(settings),
-    }
-    # In milestone 1 nothing is required yet, so "not_configured" still counts as ready;
-    # only a configured dependency that fails makes the service not ready.
+def readyz(response: Response, settings: SettingsDep) -> Readiness:
+    db, kb = check_database(settings)
+    checks = {"database": db, "knowledge_base": kb, "models": check_models(settings)}
+    # Missing configuration is reported but only a configured dependency that fails is "not ready".
     ready = all(check.status != "fail" for check in checks.values())
     if not ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

@@ -4,7 +4,7 @@ An agentic AI workflow that reads a business request, reasons over several steps
 
 The demo use case is a purchase request assistant: "We need 40 laptops from Vendor X for about 30,000 EUR, delivered by March" goes in, and a validated, cited JSON decision comes out, or the run pauses for a human reviewer. See the full [implementation plan](docs/implementation-plan.md).
 
-**Status:** milestone 1 of 7 (skeleton). The service runs, reports health, and checks Neon; the agent itself arrives in milestones 2 to 5.
+**Status:** milestone 2 of 7 (knowledge base). The service runs, checks Neon, and serves hybrid search over the synthetic knowledge base; the agent itself arrives in milestones 3 to 5.
 
 ## Run it locally
 
@@ -25,16 +25,31 @@ Use `python -m app` rather than calling `uvicorn` directly on Windows: it select
 | `/readyz` | Readiness: database and model keys; 503 if a configured dependency fails |
 | `/docs` | OpenAPI docs |
 
+## Knowledge base
+
+Synthetic procurement documents for a fictional company live in [data/kb/](data/kb/): the policy, approval matrix, budget rules, hardware and SaaS standards, and vendor notes. Ingestion splits them by `##` section into chunks of at most ~500 tokens with stable ids such as `approval-matrix#automatic-approval-limit`, embeds them locally with fastembed (`BAAI/bge-small-en-v1.5`, 384 dims), and upserts them into pgvector. Only changed sections are re-embedded, and chunks of deleted sections are pruned.
+
+```bash
+uv run python -m app.cli ingest                       # migrate, then index data/kb
+uv run python -m app.cli search "who approves 30,000 EUR?"
+```
+
+Or over HTTP with the admin key: `POST /admin/ingest` and `GET /admin/search?q=...` (header `X-Admin-Key`).
+
+Retrieval is hybrid: pgvector cosine similarity plus Postgres full-text search, fused with Reciprocal Rank Fusion. Every hit carries its cosine similarity for the abstain rule (below `ABSTAIN_SIMILARITY`, default 0.55, the agent will say it lacks information).
+
 ## Checks
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
-uv run pytest
+uv run pytest -m "not integration"   # unit tests, no database
+uv run pytest -m integration         # needs TEST_DATABASE_URL (never production)
+uv run python -m evals.retrieval     # Recall@5 and MRR against evals/retrieval.jsonl
 uv run pre-commit install    # optional: run the checks on every commit
 ```
 
-CI runs the same checks on every pull request, then builds the Docker image and smoke-tests `/healthz`.
+CI runs the same checks on every pull request. Integration tests and the retrieval eval run against a throwaway pgvector container, so CI never touches Neon; the build fails if Recall@5 drops below 0.85 or MRR below 0.8 ([evals/thresholds.json](evals/thresholds.json)). Then it builds the Docker image and smoke-tests `/healthz`.
 
 ## Docker
 
@@ -53,11 +68,15 @@ All settings come from environment variables (see [.env.example](.env.example)).
 
 ```text
 app/
-  api/        # FastAPI routes (health now; requests, approvals, admin later)
+  api/        # FastAPI routes: health, admin (requests and approvals later)
+  db/         # connection pool, Alembic migrations
+  rag/        # chunking, embeddings, ingestion, hybrid retrieval
   web/        # Jinja templates and static assets
   log.py      # JSON logs with a per-request id
   settings.py # pydantic-settings config
   main.py     # app factory, request-id middleware, error envelope
-tests/
+data/kb/      # synthetic knowledge base
+evals/        # eval sets, runners, thresholds
+tests/        # unit tests; tests/integration needs a database
 docs/implementation-plan.md
 ```

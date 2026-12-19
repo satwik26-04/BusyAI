@@ -1,0 +1,30 @@
+{"query": "Who needs to approve a purchase of 30,000 EUR?", "expected": ["approval-matrix#approval-levels"]}
+{"query": "approval needed for a 4,000 euro order", "expected": ["approval-matrix#approval-levels"]}
+{"query": "Does a 150,000 EUR contract need the CFO?", "expected": ["approval-matrix#approval-levels"]}
+{"query": "Can the assistant approve a request automatically without a person?", "expected": ["approval-matrix#automatic-approval-limit"]}
+{"query": "requests above 10,000 EUR human review", "expected": ["approval-matrix#automatic-approval-limit"]}
+{"query": "How do we convert USD amounts for approval thresholds?", "expected": ["approval-matrix#currency-conversion"]}
+{"query": "Which exchange rate is used for a purchase invoiced in GBP?", "expected": ["approval-matrix#currency-conversion"]}
+{"query": "What happens if the request is more than the remaining budget?", "expected": ["approval-matrix#budget-checks", "budget-policy#exceeding-the-budget"]}
+{"query": "Can I approve now and fix the budget overrun later?", "expected": ["budget-policy#exceeding-the-budget"]}
+{"query": "medium risk vendor approval rules", "expected": ["approval-matrix#vendor-risk-and-approvals"]}
+{"query": "five year software contract approval", "expected": ["approval-matrix#multi-year-commitments"]}
+{"query": "How many quotes do I need for a 12,000 EUR purchase?", "expected": ["procurement-policy#competitive-quotes"]}
+{"query": "Do framework agreements replace the need for quotes?", "expected": ["procurement-policy#competitive-quotes", "procurement-policy#framework-agreements-and-preferred-vendors"]}
+{"query": "Which fields must a purchase request contain?", "expected": ["procurement-policy#required-information-in-a-purchase-request"]}
+{"query": "Can I split an order into two smaller requests to avoid approval?", "expected": ["procurement-policy#order-splitting"]}
+{"query": "We want to buy from a supplier we have never used before", "expected": ["procurement-policy#new-vendors"]}
+{"query": "Delivery needed next week, is that a problem?", "expected": ["procurement-policy#delivery-dates-and-lead-times"]}
+{"query": "Can we buy gift cards for the team?", "expected": ["procurement-policy#prohibited-purchases"]}
+{"query": "When is a purchase order created and can it exceed the approved amount?", "expected": ["procurement-policy#purchase-orders"]}
+{"query": "urgent server replacement without quotes", "expected": ["procurement-policy#emergency-purchases"]}
+{"query": "What does a standard business laptop cost?", "expected": ["it-hardware-standards#standard-laptop-models"]}
+{"query": "Is 750 EUR per laptop a reasonable unit price?", "expected": ["it-hardware-standards#standard-laptop-models"]}
+{"query": "Altora framework agreement discount and validity", "expected": ["vendors/altora-systems#framework-agreement"]}
+{"query": "Altora lead time for 40 laptops", "expected": ["vendors/altora-systems#delivery-performance-and-lead-times", "it-hardware-standards#lead-times-and-refresh-cycle"]}
+{"query": "Is NovaByte on a watch list?", "expected": ["vendors/novabyte-hardware#watch-list-status"]}
+{"query": "Which currency does NovaByte invoice in?", "expected": ["vendors/novabyte-hardware#commercial-terms"]}
+{"query": "Can we still order freight from Redmark Logistics?", "expected": ["vendors/redmark-logistics#blocked-status"]}
+{"query": "price of ergonomic office chairs from Kestrel", "expected": ["vendors/kestrel-office-supply#framework-agreement"]}
+{"query": "Quillon per-user licence price in dollars", "expected": ["vendors/quillon-software#framework-agreement-and-data-protection"]}
+{"query": "SaaS tool that stores customer personal data needs what review?", "expected": ["software-and-saas#data-protection-review"]}
