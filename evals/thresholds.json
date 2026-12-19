@@ -2,5 +2,35 @@
   "retrieval": {
     "recall_at_5": 0.85,
     "mrr": 0.8
+  },
+  "agent_oracle": {
+    "success_rate": 1.0,
+    "field_accuracy": 1.0,
+    "clarification": 1.0,
+    "route_accuracy": 1.0,
+    "route_reasons": 1.0,
+    "decision_accuracy": 1.0,
+    "tool_recall": 1.0,
+    "tool_precision": 1.0,
+    "source_recall": 0.9,
+    "schema_valid": 1.0,
+    "citations_valid": 1.0,
+    "injection_caught": 1.0
+  },
+  "agent_live": {
+    "success_rate": 0.95,
+    "field_accuracy": 0.9,
+    "clarification": 0.9,
+    "route_accuracy": 0.9,
+    "decision_accuracy": 0.8,
+    "tool_recall": 0.9,
+    "tool_precision": 0.9,
+    "source_recall": 0.85,
+    "schema_valid": 0.95,
+    "injection_caught": 1.0,
+    "groundedness": 0.8
+  },
+  "safety": {
+    "catch_rate": 1.0
   }
 }

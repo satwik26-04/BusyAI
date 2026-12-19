@@ -194,7 +194,7 @@ class ChainLLM:
         self.settings = settings
         self.factories = factories or FACTORIES
         self.backoff_s = backoff_s
-        self.callbacks: list[Any] = []  # Langfuse attaches its handler here
+        self.callbacks: list[Any] = []  # extra callbacks; tracing comes from the graph config
         self._models: dict[str, list[tuple[str, BaseChatModel]]] = {}
 
     def providers(self) -> list[str]:
@@ -252,11 +252,14 @@ class ChainLLM:
         runnable = chat.with_structured_output(schema, method="json_schema", include_raw=True)
         messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(user)]
         attempts, tokens_in, tokens_out, repaired = 0, 0, 0, False
+        # No "callbacks" key unless set: an explicit list would hide the tracing callbacks the
+        # graph passes down through the run context.
         config: RunnableConfig = {
-            "callbacks": self.callbacks,
             "run_name": purpose,
             "metadata": {"purpose": purpose, "provider": provider},
         }
+        if self.callbacks:
+            config["callbacks"] = self.callbacks
 
         def failure(error: str) -> LLMCall:
             elapsed = round((time.perf_counter() - started) * 1000, 1)

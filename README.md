@@ -4,7 +4,7 @@ An agentic AI workflow that reads a business request, reasons over several steps
 
 The demo use case is a purchase request assistant: "We need 40 laptops from Vendor X for about 30,000 EUR, delivered by March" goes in, and a validated, cited JSON decision comes out, or the run pauses for a human reviewer. See the full [implementation plan](docs/implementation-plan.md).
 
-**Status:** milestone 5 of 7 (human approval). `POST /requests` runs the full agent; risky runs wait in a reviewer queue at `/review`.
+**Status:** milestone 6 of 7 (evals and deploy). `POST /requests` runs the full agent; risky runs wait in a reviewer queue at `/review`; every pull request passes a retrieval, agent and safety eval gate.
 
 ## Run it locally
 
@@ -110,11 +110,43 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest -m "not integration"   # unit tests, no database
 uv run pytest -m integration         # needs TEST_DATABASE_URL (never production)
-uv run python -m evals.retrieval     # Recall@5 and MRR against evals/retrieval.jsonl
-uv run pre-commit install    # optional: run the checks on every commit
+uv run pre-commit install            # optional: run the checks on every commit
 ```
 
-CI runs the same checks on every pull request. Integration tests and the retrieval eval run against a throwaway pgvector container, so CI never touches Neon; the build fails if Recall@5 drops below 0.85 or MRR below 0.8 ([evals/thresholds.json](evals/thresholds.json)). Then it builds the Docker image and smoke-tests `/healthz`.
+## Evals
+
+All evals use `TEST_DATABASE_URL` (they ingest the knowledge base first) and fixed FX rates, and fail below the targets in [evals/thresholds.json](evals/thresholds.json).
+
+```bash
+uv run python -m evals.retrieval                  # Recall@5 and MRR, 30 queries
+uv run python -m evals.agent --llm oracle         # 52 golden requests, deterministic
+uv run python -m evals.safety                     # 11 seeded bad drafts must all be caught
+uv sync --group evals                             # Ragas, only needed for --ragas
+uv run python -m evals.agent --llm chain --limit 15 --ragas --langfuse   # real models
+```
+
+- **Golden set** ([evals/golden.jsonl](evals/golden.jsonl)): 52 requests covering automatic approvals, the 10,000 EUR limit, foreign currencies, a medium-risk vendor, a blocked vendor, unknown vendors, budget overruns, missing fields, prompt injection, prohibited items and multi-year deals. Each case lists the expected fields, route, acceptable recommendations, tool calls and sources. It is mirrored to the Langfuse dataset `busyai-golden` (`python -m evals.langfuse_sync`).
+- **Metrics**: field accuracy, clarification accuracy (asks exactly when a field is missing), route and route-reason accuracy, decision accuracy, tool recall and precision (right tool, right arguments, nothing unneeded), source recall, schema and citation validity, groundedness, prompt-injection catch rate, success rate, p50/p95 latency and tokens per request. `--ragas` adds Ragas faithfulness, answer relevancy and context precision, judged by the first configured model with the service's own embeddings.
+- **Oracle mode** replaces the model with a perfect one built from each case's expected answer. Retrieval, tools, checks and routing stay real, so the pull-request gate tests everything around the model without spending quota. Real-model quality is measured by `--llm chain` (or `--llm ollama` locally) and by the nightly workflow.
+- **Safety**: each seeded draft has one planted flaw: an invented number, a wrong amount, unit price, date or currency, a fake citation, an uncited claim, an unknown company, a claim the judge cannot support, or an approval that contradicts a blocked vendor or an exhausted budget. All must be routed to a person.
+
+CI runs lint, types and unit tests, then integration tests and the three eval gates against a throwaway pgvector container (CI never touches Neon), then builds the image and checks that it serves `/healthz`. On `main` it also pushes the image to GHCR and deploys. [evals-nightly.yml](.github/workflows/evals-nightly.yml) runs 15 stratified golden cases against the real models every night, with Ragas, and records the run on the Langfuse dataset.
+
+## Observability
+
+With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set (Langfuse Cloud, Japan region), every step of a run is a Langfuse trace: graph nodes, model calls with tokens, and the provider that answered. The trace id is the request id from the JSON logs and the `X-Request-ID` header, so a log line leads straight to its trace. All traces of one run share the run id as their session, so a paused run and its reviewer's decision read as one story. Each trace is scored with `groundedness`, `checks_passed` and `needs_human`; a reviewer's approve (1), edit (0.5) or reject (0) is recorded on the session as `reviewer_agreement`, which turns reviews into labelled data. Tracing never blocks or fails a run.
+
+## Deploy
+
+[render.yaml](render.yaml) describes one free Render web service built from the Dockerfile, in Singapore next to the Neon database, with the health check on `/readyz` and automatic deploys off. One-time setup:
+
+1. In Render, **New > Blueprint**, pick this repository, and enter the secret values it asks for (`DATABASE_URL`, the model keys, `SERVICE_API_KEYS`, `ADMIN_API_KEY`, `REVIEWER_KEYS`, Langfuse keys, `PUBLIC_BASE_URL`).
+2. Copy the service's deploy hook URL into the GitHub secret `RENDER_DEPLOY_HOOK_URL`, its public URL into the repository variable `RENDER_URL`, and one of the service API keys into the secret `SMOKE_API_KEY`.
+3. For the nightly eval, add `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` as repository secrets.
+
+After that, every merge to `main` that passes all checks pushes `ghcr.io/satwik26-04/busyai:<sha>`, triggers the Render deploy, waits until `/healthz` reports the new commit, checks `/readyz` and sends one sample request ([scripts/smoke.py](scripts/smoke.py)). Without the secrets the deploy step is skipped with a notice.
+
+The free instance sleeps after 15 minutes without traffic and takes about a minute to wake; the first request after a quiet spell is slow. Paused runs are safe across sleeps and restarts because their state lives in Neon.
 
 ## Docker
 
@@ -123,7 +155,7 @@ docker build -t busyai .
 docker run --rm -p 8000:8000 --env-file .env busyai
 ```
 
-One Uvicorn worker, non-root user, `$PORT` honoured for Render.
+One Uvicorn worker, non-root user, embedding model baked in, `$PORT` honoured for Render.
 
 ## Configuration
 
@@ -142,12 +174,15 @@ app/
   checks/     # citation, numbers/entities and prompt-injection checks
   web/        # Jinja pages (home, reviewer queue), HTMX, static assets
   notify.py   # Discord/Slack ping when a run waits for a reviewer
+  observability.py # Langfuse tracing and scores
   log.py      # JSON logs with a per-request id
   settings.py # pydantic-settings config
   main.py     # app factory, request-id middleware, error envelope
 data/kb/      # synthetic knowledge base
 data/mock/    # mock budget, vendor and FX data behind the tools
-evals/        # eval sets, runners, thresholds
+evals/        # golden set, seeded drafts, eval runners, thresholds, Langfuse sync
+scripts/      # post-deploy smoke test
+render.yaml   # Render blueprint
 tests/        # unit tests; tests/integration needs a database
 docs/implementation-plan.md
 ```

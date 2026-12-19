@@ -23,7 +23,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # ---- Runtime stage: slim image, non-root user ----
 FROM python:3.12-slim AS runtime
-ENV PATH="/srv/.venv/bin:$PATH" \
+ARG GIT_SHA=""
+ENV GIT_SHA=${GIT_SHA} \
+    PATH="/srv/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PORT=8000 \

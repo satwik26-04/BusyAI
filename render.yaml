@@ -1,0 +1,43 @@
+# Render Blueprint: one free Docker web service. Secrets are entered in the Render dashboard
+# (sync: false) and never live in this file. CI deploys through the deploy hook only after the
+# tests and evals pass, so automatic deploys on push are off.
+services:
+  - type: web
+    name: busyai
+    runtime: docker
+    plan: free
+    region: singapore # closest to the Neon project (aws-ap-southeast-1)
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /readyz
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ENVIRONMENT
+        value: prod
+      - key: LOG_LEVEL
+        value: INFO
+      - key: FX_MODE
+        value: live
+      - key: LANGFUSE_HOST
+        value: https://jp.cloud.langfuse.com
+      - key: DATABASE_URL
+        sync: false
+      - key: SERVICE_API_KEYS
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: REVIEWER_KEYS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: REVIEW_WEBHOOK_URL
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
