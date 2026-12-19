@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     chunk_overlap_tokens: int = Field(default=60, ge=0)
     retrieval_top_k: int = Field(default=5, ge=1)
     retrieval_candidates: int = Field(default=20, ge=1)
+    # Tools: "live" uses ECB rates from Frankfurter; "fixture" uses data/mock/fx_rates.json.
+    fx_mode: Literal["live", "fixture"] = "live"
+
     # Abstain rule: below this best cosine similarity the agent says "not enough information".
     abstain_similarity: float = Field(default=0.55, ge=0, le=1)
 

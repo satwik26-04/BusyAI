@@ -1,0 +1,13 @@
+{
+  "_comment": "Fixed EUR reference rates used in tests and offline evals (FX_MODE=fixture). Live mode uses the ECB rates from Frankfurter.",
+  "base": "EUR",
+  "date": "2026-12-18",
+  "rates": {
+    "USD": 1.08,
+    "GBP": 0.86,
+    "CHF": 0.95,
+    "SEK": 11.45,
+    "PLN": 4.28,
+    "JPY": 162.4
+  }
+}
