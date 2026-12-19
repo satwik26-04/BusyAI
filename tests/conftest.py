@@ -9,8 +9,9 @@ from app.settings import Settings
 
 @pytest.fixture
 def settings() -> Settings:
-    # _env_file=None keeps a developer's local .env out of the tests.
-    return Settings(_env_file=None, environment="test")
+    # _env_file=None keeps a developer's local .env out of the tests. The open review preview is
+    # off by default here; tests/test_open_review.py switches it on.
+    return Settings(_env_file=None, environment="test", open_review_until=None)
 
 
 @pytest.fixture

@@ -11,6 +11,7 @@ For each provider in the chain (Gemini -> Groq -> OpenRouter -> local Ollama by 
 Every call is recorded as an `LLMCall` so runs carry an audit trail of which model answered.
 """
 
+import json
 import logging
 import random
 import time
@@ -86,9 +87,41 @@ class LLMClient(Protocol):
     ) -> LLMResult[T]: ...
 
 
+QUOTA_REST_S = 900  # skip a model whose daily quota ran out, then try it again
+_SCHEMA_KEYS = {"properties", "description", "title", "type", "required", "additionalProperties"}
+
+
+def unwrap_schema_echo(raw: Any) -> dict[str, Any] | None:
+    """Some models (seen with gpt-oss on Groq) answer in the schema's own shape:
+    {"description": "", "properties": {...the real answer...}}. Return the inner answer."""
+    content = raw.content if isinstance(raw, AIMessage) else None
+    if not isinstance(content, str):
+        return None
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return None
+    if (
+        isinstance(data, dict)
+        and isinstance(data.get("properties"), dict)
+        and set(data) <= _SCHEMA_KEYS
+    ):
+        inner: dict[str, Any] = data["properties"]
+        return inner
+    return None
+
+
+def is_quota_exhausted(exc: BaseException) -> bool:
+    """A daily (not per-minute) quota is used up: retrying soon cannot succeed."""
+    text = str(exc)[:4000].lower()
+    return "perday" in text or "per day" in text or "daily limit" in text
+
+
 def is_transient(exc: BaseException) -> bool:
     if isinstance(exc, TimeoutError | ConnectionError):
         return True
+    if is_quota_exhausted(exc):
+        return False
     for attr in ("status_code", "code", "status"):
         value = getattr(exc, attr, None)
         if isinstance(value, int):
@@ -196,6 +229,7 @@ class ChainLLM:
         self.backoff_s = backoff_s
         self.callbacks: list[Any] = []  # extra callbacks; tracing comes from the graph config
         self._models: dict[str, list[tuple[str, BaseChatModel]]] = {}
+        self._resting: dict[str, float] = {}  # model -> monotonic time its daily quota may be back
 
     def providers(self) -> list[str]:
         if self.factories is FACTORIES:
@@ -231,6 +265,13 @@ class ChainLLM:
                 failed.append(LLMCall(purpose, provider, "?", False, 0, 0, error=repr(exc)[:200]))
                 continue
             for model_name, chat in models:
+                if self._resting.get(f"{provider}/{model_name}", 0.0) > time.monotonic():
+                    failed.append(
+                        LLMCall(
+                            purpose, provider, model_name, False, 0, 0, error="daily quota used up"
+                        )
+                    )
+                    continue
                 call = self._try_model(provider, model_name, chat, schema, system, user, purpose)
                 if isinstance(call, LLMResult):
                     call.failed_calls = failed
@@ -290,6 +331,8 @@ class ChainLLM:
             try:
                 out = runnable.invoke(messages, config=config)
             except Exception as exc:
+                if is_quota_exhausted(exc):
+                    self._resting[f"{provider}/{model_name}"] = time.monotonic() + QUOTA_REST_S
                 if is_transient(exc) and attempts < self.settings.llm_retries:
                     delay = self.backoff_s * 2 ** (attempts - 1) * (0.5 + random.random())  # noqa: S311
                     time.sleep(min(delay, 20))
@@ -305,6 +348,11 @@ class ChainLLM:
                 value = schema.model_validate(parsed) if parsed is not None else None
             except ValidationError as exc:
                 value, error = None, exc
+            if value is None and (inner := unwrap_schema_echo(raw)) is not None:
+                try:
+                    value = schema.model_validate(inner)
+                except ValidationError as exc:
+                    error = exc
             if value is not None:
                 call = LLMCall(
                     purpose,

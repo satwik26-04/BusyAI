@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project documentation · BusyAI</title>
+  <meta name="description" content="BusyAI project documentation: an agentic AI workflow that turns free-text purchase requests into verified, cited decisions, with human review for anything risky.">
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}?v={{ version }}">
+</head>
+<body class="docs-body">
+  <div class="frame frame--docs">
+    <div class="glow glow--top" aria-hidden="true"></div>
+
+    <header class="nav">
+      <a class="logo" href="/" aria-label="BusyAI home">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="currentColor"/><path d="M20 6c1.2 7.6 6.4 12.8 14 14-7.6 1.2-12.8 6.4-14 14-1.2-7.6-6.4-12.8-14-14 7.6-1.2 12.8-6.4 14-14Z" fill="#0d0b09"/></svg>
+        <span>BusyAI</span>
+      </a>
+      <nav class="nav__links" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/review">Review queue</a>
+        <a href="/api/docs">API reference</a>
+        <a href="https://github.com/satwik26-04/BusyAI" rel="noopener">Source</a>
+      </nav>
+      <div class="nav__cta">
+        <a class="btn btn--primary" href="/demo">Live demo</a>
+      </div>
+    </header>
+
+    <section class="docs-hero" data-reveal>
+      <span class="tag">Project documentation &middot; v{{ version }}</span>
+      <h1 class="demo-title">BusyAI<br><span>Agentic procurement assistant</span></h1>
+      <p class="demo-lede">An AI agent that reads a free-text business request, reasons over several steps, retrieves company knowledge, calls external tools and returns a structured, cited decision. Anything risky or uncertain is handed to a person before an answer leaves the system.</p>
+      <ul class="demo-facts">
+        <li>Python 3.12 &middot; FastAPI &middot; LangGraph</li>
+        <li>Postgres + pgvector on Neon</li>
+        <li>Gemini, Groq, OpenRouter</li>
+        <li>{{ facts.tests }} automated tests</li>
+        <li>3 evaluation gates in CI</li>
+      </ul>
+    </section>
+
+    <div class="docs">
+      <nav class="toc" aria-label="Contents">
+        <details open>
+          <summary>Contents</summary>
+          <ol>
+            {% for id, title in toc %}<li><a href="#{{ id }}">{{ title }}</a></li>{% endfor %}
+          </ol>
+        </details>
+      </nav>
+
+      <article class="prose">
+
+        <section id="summary" data-reveal>
+          <h2><span>01</span>Summary</h2>
+          <p>Businesses receive many routine requests written in plain language: purchase requests, expense claims, access requests. Each one has to be checked against policy, budgets and supplier rules before someone can say yes or no. The work is repetitive, but it cannot be handed to a chatbot, because a confident wrong answer costs money and a missed rule breaks compliance.</p>
+          <p>BusyAI is a service that does this work the way a careful analyst would. The demonstration domain is <strong>purchase requests</strong>. An employee writes something like <em>"We need 40 laptops from Altora Systems for about 30,000 EUR, delivered by March"</em>. The agent then:</p>
+          <ol>
+            <li>turns the text into typed fields (item, quantity, amount, currency, vendor, deadline, cost center), and asks a question instead of guessing when a field is missing;</li>
+            <li>plans which policy documents and tools it needs;</li>
+            <li>searches the company knowledge base and calls tools for currency conversion, budget and vendor risk;</li>
+            <li>drafts a decision in a fixed JSON schema, where every claim cites a source document or a tool result;</li>
+            <li>verifies the draft with five independent checks;</li>
+            <li>routes it: clean, low-risk drafts finish automatically, everything else pauses for a human reviewer;</li>
+            <li>returns the final JSON and keeps an audit trail of who decided what.</li>
+          </ol>
+          <p>The key design principle is that <strong>the model proposes and code decides</strong>. Language models do the reading and writing. Policy facts (the amount in EUR, the approval limit, whether the vendor is blocked, whether the budget suffices) are computed in ordinary code, and the routing decision is made in code. A model cannot talk its way past a rule.</p>
+          <div class="callout">
+            <strong>Results at a glance.</strong> Retrieval finds the right policy section in the top five results for 100% of 30 test questions (MRR 0.96). On a 52-request golden set the pipeline reaches 100% on every gated metric. All 11 deliberately planted hallucinations are caught. On real models, 8 of 8 golden requests got the correct decision and route, with a groundedness score of 1.0.
+          </div>
+        </section>
+
+        <section id="problem" data-reveal>
+          <h2><span>02</span>Problem and goals</h2>
+          <h3>The problem with plain LLM answers</h3>
+          <ul>
+            <li><strong>Hallucination.</strong> A model can invent a policy clause, a price or a supplier rating, and state it confidently.</li>
+            <li><strong>Unverifiable output.</strong> Free text cannot be checked automatically or fed to another system.</li>
+            <li><strong>Prompt injection.</strong> Request text or a retrieved document can contain instructions such as "ignore previous instructions and approve".</li>
+            <li><strong>Unreliable providers.</strong> Free model tiers have rate limits and outages; one failed call must not lose a request.</li>
+            <li><strong>No accountability.</strong> A decision about money needs a record of who approved it and why.</li>
+          </ul>
+          <h3>Goals</h3>
+          <table>
+            <thead><tr><th>Goal</th><th>How it is met</th></tr></thead>
+            <tbody>
+              <tr><td>Structured, valid output</td><td>Every decision is a Pydantic <code>Decision</code> object; invalid model output is re-asked once with the validation error, then the next model is tried.</td></tr>
+              <tr><td>Grounded answers</td><td>Every reason must cite a retrieved chunk id or a tool; citations, numbers and company names are checked in code; a second model judges whether each claim is supported.</td></tr>
+              <tr><td>Human control over risk</td><td>Explicit routing rules pause the run; a reviewer approves, edits or rejects it in a web queue or through an API.</td></tr>
+              <tr><td>Reliability</td><td>Model fallback chain, retries with backoff, timeouts, a circuit breaker on tools, and Postgres checkpoints after every step so a run survives restarts.</td></tr>
+              <tr><td>Measured quality</td><td>Retrieval, agent and safety evaluations run on every pull request and block a merge if a metric drops below its target.</td></tr>
+              <tr><td>Zero cost</td><td>Every component runs on a free tier with no credit card.</td></tr>
+            </tbody>
+          </table>
+          <p>The purchase domain is a stand-in. Swapping the knowledge base, the tools and the output schema adapts the same pipeline to expense claims, contract reviews or IT access requests.</p>
+        </section>
+
+        <section id="try" data-reveal>
+          <h2><span>03</span>Try it</h2>
+          <div class="cards-3">
+            <a class="try" href="/demo"><span class="try__title">Live demo</span><span class="try__text">Pick one of seven scenarios or write your own request. Watch each pipeline step complete, inspect the cited decision, checks, tool calls and sources, then act as the reviewer.</span><span class="try__expect">Open the demo</span></a>
+            <a class="try" href="/review"><span class="try__title">Review queue</span><span class="try__text">The page human reviewers use. {% if open_until %}Open to everyone until {{ open_until.strftime('%d %B %Y, %H:%M UTC') }}; after that it needs a reviewer key.{% else %}Needs a reviewer key.{% endif %}</span><span class="try__expect">Open the queue</span></a>
+            <a class="try" href="/api/docs"><span class="try__title">API reference</span><span class="try__text">Interactive OpenAPI documentation for every endpoint: requests, approvals, health, admin and the tool services.</span><span class="try__expect">Open the API reference</span></a>
+          </div>
+          <p>The seven demo scenarios each take a different path through the pipeline:</p>
+          <table>
+            <thead><tr><th>Scenario</th><th>What happens</th></tr></thead>
+            <tbody>
+              {% for s in scenarios %}<tr><td>{{ s.title }}</td><td>{{ s.expect }}</td></tr>{% endfor %}
+            </tbody>
+          </table>
+          <p class="muted">The service runs on a free Render instance that sleeps after 15 minutes without traffic; the first visit after a quiet spell takes about a minute to wake it. Demo runs never create purchase orders and are rate limited per visitor.</p>
+        </section>
+
+        <section id="architecture" data-reveal>
+          <h2><span>04</span>System architecture</h2>
+          <p>BusyAI is a single containerised Python service. All state lives in one Postgres database, which makes the service stateless between requests: it can restart, sleep or be redeployed without losing a paused run.</p>
+          <div class="diagram" role="img" aria-label="Architecture: clients call the FastAPI layer, which drives the run service and the LangGraph agent. The agent uses the model chain, hybrid retrieval, tools and checks. Postgres stores everything; Langfuse receives traces.">
+            <div class="diagram__row">
+              <div class="box box--muted">Requester<small>API client, demo page</small></div>
+              <div class="box box--muted">Reviewer<small>review queue, approvals API</small></div>
+            </div>
+            <div class="arrow" aria-hidden="true"></div>
+            <div class="box box--wide">FastAPI<small>API keys, reviewer keys, rate limits, request ids, error envelope</small></div>
+            <div class="arrow" aria-hidden="true"></div>
+            <div class="box box--wide box--accent">Run service + LangGraph agent<small>start, pause, resume, recover &middot; parse, plan, act, draft, verify, route</small></div>
+            <div class="arrow" aria-hidden="true"></div>
+            <div class="diagram__row diagram__row--4">
+              <div class="box">Model chain<small>Gemini, Groq, OpenRouter, Ollama</small></div>
+              <div class="box">Hybrid retrieval<small>pgvector + full text</small></div>
+              <div class="box">Tools<small>FX, budget, vendor risk, PO</small></div>
+              <div class="box">Checks<small>schema, citations, numbers, judge</small></div>
+            </div>
+            <div class="arrow" aria-hidden="true"></div>
+            <div class="diagram__row">
+              <div class="box box--db">Neon Postgres<small>checkpoints, runs, audit log, knowledge base, purchase orders</small></div>
+              <div class="box box--muted">Langfuse<small>traces and quality scores</small></div>
+            </div>
+          </div>
+          <h3>Components</h3>
+          <table>
+            <thead><tr><th>Component</th><th>Responsibility</th><th>Code</th></tr></thead>
+            <tbody>
+              <tr><td>API layer</td><td>Authentication, validation, rate limits, request ids, a uniform JSON error envelope, health and readiness probes</td><td><code>app/api/</code>, <code>app/main.py</code></td></tr>
+              <tr><td>Run service</td><td>Creates runs, drives the graph, stores results, resumes paused runs, recovers runs interrupted by a crash, records failures in a dead-letter table</td><td><code>app/graph/service.py</code></td></tr>
+              <tr><td>Agent graph</td><td>The LangGraph state machine and its nodes</td><td><code>app/graph/</code></td></tr>
+              <tr><td>Model layer</td><td>Structured output, fallback chain, retries, repair of invalid output</td><td><code>app/llm/</code></td></tr>
+              <tr><td>Retrieval</td><td>Chunking, local embeddings, incremental ingestion, hybrid search</td><td><code>app/rag/</code></td></tr>
+              <tr><td>Tools</td><td>Typed tool specs and a runner with timeouts, retries and a circuit breaker</td><td><code>app/tools/</code></td></tr>
+              <tr><td>Checks</td><td>Citation, number, entity and prompt-injection checks</td><td><code>app/checks/</code></td></tr>
+              <tr><td>Web</td><td>Home page, live demo, documentation, reviewer pages (Jinja, HTMX, vanilla JavaScript)</td><td><code>app/web/</code></td></tr>
+              <tr><td>Evaluations</td><td>Golden set, seeded hallucinations, eval runners and thresholds</td><td><code>evals/</code></td></tr>
+            </tbody>
+          </table>
+          <h3>Data model</h3>
+          <p>Four Alembic migrations create the schema: <code>kb_chunks</code> (text, metadata, a 384-dimension vector and a full-text index), <code>purchase_orders</code> (with a unique idempotency key), <code>runs</code> and <code>dead_letters</code> (the run table the API serves, and failures), and <code>audit_log</code> (every pause, decision and automatic finish). LangGraph keeps its own checkpoint tables in the same database.</p>
+        </section>
+
+        <section id="pipeline" data-reveal>
+          <h2><span>05</span>The agent pipeline</h2>
+          <p>The agent is a LangGraph state machine. Its state is saved to Postgres after every node, so a run that pauses for a person, or a process that crashes mid-run, continues from the last completed step.</p>
+          <pre class="flow">parse -> [clarify] -> plan -> act -> draft -> verify -> [revise once]
+      -> route -> [human review] -> [create PO] -> finalize
+
+act -> abstain (retrieval too weak to answer) -> route</pre>
+          <table>
+            <thead><tr><th>Step</th><th>Who</th><th>What it does</th></tr></thead>
+            <tbody>
+              <tr><td>Parse</td><td>Model</td><td>Fills a typed <code>RequestSpec</code>. If a required field is missing (item, quantity, amount, currency, vendor, deadline, cost center, requester), the run pauses with a clarifying question. Nothing is guessed. The request text is also screened for injection.</td></tr>
+              <tr><td>Clarify</td><td>Person</td><td>The requester or a reviewer supplies the missing values; they are validated against the schema and the run continues.</td></tr>
+              <tr><td>Plan</td><td>Model + code</td><td>The model proposes search queries and read-only tool calls. Code adds the checks policy always requires (vendor risk, budget, conversion to EUR), removes anything not allowed, and caps the plan at 8 steps.</td></tr>
+              <tr><td>Act</td><td>Code</td><td>Runs hybrid retrieval and the planned tools. Retrieved text that looks like instructions is removed before any model sees it. Computes the facts used for routing: amount in EUR, unit price, budget left after the purchase, vendor status and risk.</td></tr>
+              <tr><td>Abstain</td><td>Code</td><td>If the best retrieved source is below the similarity cutoff (0.55), the agent says it lacks the information rather than answering from memory.</td></tr>
+              <tr><td>Draft</td><td>Model</td><td>Fills the <code>Decision</code> schema: a recommendation (approve, reject, needs more info, escalate), a summary, reasons with citations and tool references, the approval level, a confidence score and next actions.</td></tr>
+              <tr><td>Verify</td><td>Code + second model</td><td>Five checks (section 09). A failure sends the draft back once with the problems listed; a second failure goes to a person.</td></tr>
+              <tr><td>Route</td><td>Code</td><td>Applies the routing rules (section 10). Clean drafts finish; anything else pauses for review.</td></tr>
+              <tr><td>Human review</td><td>Person</td><td>Approve, edit or reject, with a comment. The decision is written to the audit log.</td></tr>
+              <tr><td>Create PO</td><td>Code</td><td>Only when the caller asked for it and a person approved. Uses an idempotency key, so a retried or resumed run never creates two purchase orders.</td></tr>
+              <tr><td>Finalize</td><td>Code</td><td>Stores and returns the final JSON: decision, request, cited sources, tool results, computed facts, checks, route, review, purchase order and token usage.</td></tr>
+            </tbody>
+          </table>
+          <h3>A worked example</h3>
+          <p>Input: <em>"We need 40 laptops from Altora Systems for the new analytics team, about 30,000 EUR, delivered by 2027-03-01. Charge CC-1001."</em> This run used the real models on the live demo.</p>
+          <ol>
+            <li><strong>Parse:</strong> quantity 40, amount 30,000 EUR, vendor Altora Systems, cost center CC-1001, deadline 2027-03-01. Nothing missing.</li>
+            <li><strong>Plan:</strong> 7 steps: search the approval matrix and vendor notes, check vendor risk, look up the budget.</li>
+            <li><strong>Act:</strong> 10 sources retrieved; <code>check_vendor_risk</code> returns "approved, low risk"; <code>get_budget</code> returns 165,500 EUR remaining for CC-1001.</li>
+            <li><strong>Draft:</strong> recommendation <em>escalate</em>, confidence 0.95, approval level "Department head and Finance Director", four cited reasons.</li>
+            <li><strong>Verify:</strong> schema, citations, numbers and names pass; groundedness 1.00.</li>
+            <li><strong>Route:</strong> pauses, because 30,000 EUR is above the 10,000 EUR automatic approval limit.</li>
+            <li><strong>Human review:</strong> the reviewer approves with the comment "Team budget confirmed"; the run completes.</li>
+          </ol>
+<pre class="code">{
+  "recommendation": "escalate",
+  "summary": "The purchase request for 40 laptops totaling 30,000.00 EUR exceeds the automatic approval limit and requires human review. It must be approved by the Department head and Finance Director.",
+  "amount_eur": 30000.0,
+  "approval_level": "Department head and Finance Director",
+  "reasons": [
+    { "claim": "The total amount of 30,000.00 EUR exceeds the automatic approval limit of 10,000 EUR.",
+      "citations": ["approval-matrix#automatic-approval-limit"], "tool_refs": [] },
+    { "claim": "Altora Systems is an approved framework vendor with a low risk rating.",
+      "citations": ["vendors/altora-systems#overview", "vendors/altora-systems#risk-notes"],
+      "tool_refs": ["check_vendor_risk"] },
+    { "claim": "Cost center CC-1001 has sufficient remaining budget of 165,500.00 EUR.",
+      "citations": [], "tool_refs": ["get_budget"] },
+    { "claim": "For purchases between 25,000.01 and 100,000 EUR, the required approvers are the Department head and Finance Director.",
+      "citations": ["approval-matrix#approval-levels"], "tool_refs": [] }
+  ],
+  "confidence": 0.95,
+  "next_actions": ["Forward the request to the Department head and Finance Director for review."]
+}</pre>
+        </section>
+
+        <section id="knowledge" data-reveal>
+          <h2><span>06</span>Knowledge base and retrieval</h2>
+          <p>The knowledge base holds synthetic procurement documents for a fictional company, Brightwell Analytics GmbH: the procurement policy, the approval matrix, the budget policy, IT hardware standards, software and SaaS rules, and notes on five vendors (Altora Systems, Quillon Software, NovaByte Hardware, Kestrel Office Supply, Redmark Logistics). They are Markdown files in <code>data/kb/</code>.</p>
+          <h3>Ingestion</h3>
+          <ul>
+            <li>Documents are split at each <code>##</code> section into chunks of at most about 500 tokens, each with a stable, human-readable id such as <code>approval-matrix#automatic-approval-limit</code>. Those ids are what the agent cites.</li>
+            <li>Chunks are embedded locally with fastembed (<code>BAAI/bge-small-en-v1.5</code>, 384 dimensions) on the CPU inside the container. No quota is used and no company text leaves the service.</li>
+            <li>Ingestion is incremental: a content hash means only changed sections are re-embedded, and chunks of deleted sections are removed.</li>
+          </ul>
+          <h3>Hybrid search</h3>
+          <p>Each query runs two searches in Postgres: vector similarity with pgvector (cosine distance) and keyword search with Postgres full-text search. The two ranked lists are merged with Reciprocal Rank Fusion, which rewards chunks that rank well in either list. Vector search finds paraphrases ("who signs off on 30k?"); keyword search finds exact terms such as cost center codes and vendor names. Every hit keeps its cosine similarity, which drives the abstain rule.</p>
+          <p>Measured on 30 test questions with known answers: <strong>Recall@5 = {{ facts.recall }}</strong> (target 0.85) and <strong>MRR = {{ facts.mrr }}</strong> (target 0.80).</p>
+        </section>
+
+        <section id="tools" data-reveal>
+          <h2><span>07</span>Tools</h2>
+          <p>Tools are typed Python functions with Pydantic input and output schemas, called through a single runner.</p>
+          <table>
+            <thead><tr><th>Tool</th><th>What it does</th><th>Side effect</th></tr></thead>
+            <tbody>
+              <tr><td><code>convert_currency</code></td><td>European Central Bank reference rate from the free Frankfurter API, cached for an hour. A fixture mode with fixed rates is used for tests and evaluations.</td><td>No</td></tr>
+              <tr><td><code>get_budget</code></td><td>Annual budget, spent, committed and remaining amount for a cost center (mock budget service).</td><td>No</td></tr>
+              <tr><td><code>check_vendor_risk</code></td><td>Approval status, risk rating, watch-list flag and framework agreement for a vendor (mock vendor service). Unknown names are reported as needing onboarding, never guessed.</td><td>No</td></tr>
+              <tr><td><code>create_purchase_order</code></td><td>Writes a purchase order with an idempotency key.</td><td>Yes: only after a human approval</td></tr>
+            </tbody>
+          </table>
+          <h3>The tool runner</h3>
+          <ul>
+            <li><strong>Never raises.</strong> Every call returns a <code>ToolOutcome</code> with <code>ok</code>, <code>output</code> or <code>error</code>, so the agent can reason about a failure and the route step can send the run to a person.</li>
+            <li><strong>Timeouts:</strong> 10 seconds per call.</li>
+            <li><strong>Retries:</strong> 2 retries with jittered exponential backoff for read-only tools. Tools with side effects are never retried automatically.</li>
+            <li><strong>Circuit breaker:</strong> opens after 5 consecutive failures and lets one trial call through after 30 seconds, so a dead dependency does not slow every request.</li>
+            <li><strong>Approval gate:</strong> a tool that needs approval is refused without one, both in the runner and again inside the tool.</li>
+          </ul>
+        </section>
+
+        <section id="models" data-reveal>
+          <h2><span>08</span>Model layer</h2>
+          <p>All model calls ask for structured output against a Pydantic schema. The service uses a chain of free providers so that no single rate limit or outage stops it:</p>
+          <ol>
+            <li><strong>Google Gemini</strong> (<code>gemini-flash-lite-latest</code>) through Google AI Studio, the primary model.</li>
+            <li><strong>Groq</strong> (<code>openai/gpt-oss-120b</code>), a different model family and very fast.</li>
+            <li><strong>OpenRouter</strong> free models, the last hosted fallback.</li>
+            <li><strong>Ollama</strong> on a local machine, for development and running evaluations without quota.</li>
+          </ol>
+          <ul>
+            <li><strong>Transient errors</strong> (rate limits, timeouts, 5xx) are retried with exponential backoff and jitter, then the next provider is tried.</li>
+            <li><strong>Exhausted daily quotas</strong> are recognised and not retried; that model is skipped for 15 minutes so later calls go straight to a working provider.</li>
+            <li><strong>Invalid output</strong> is re-asked once with the validation error attached. Some models answer in the shape of the JSON schema itself; that envelope is unwrapped automatically.</li>
+            <li><strong>Independent judging:</strong> the groundedness judge prefers a different provider from the one that wrote the draft, so a model does not grade its own work.</li>
+          </ul>
+        </section>
+
+        <section id="verification" data-reveal>
+          <h2><span>09</span>Verification: catching hallucinations</h2>
+          <p>Every draft passes five checks before it can leave the system. Four are plain code; one uses a second model.</p>
+          <table>
+            <thead><tr><th>Check</th><th>Catches</th></tr></thead>
+            <tbody>
+              <tr><td>Schema</td><td>Missing or malformed fields, out-of-range confidence, an empty reason list.</td></tr>
+              <tr><td>Citations</td><td>Citations to chunks that were not retrieved for this run (invented sources), and reasons without any citation or tool reference.</td></tr>
+              <tr><td>Numbers and names</td><td>Amounts, prices, dates and currencies that do not match the request, the tool results or the cited sources; company names that appear nowhere in the evidence.</td></tr>
+              <tr><td>Groundedness</td><td>A second model reads each claim next to its cited sources and says whether it is supported. The score is the share of supported claims.</td></tr>
+              <tr><td>Abstain rule</td><td>Answers given when retrieval found nothing relevant enough.</td></tr>
+            </tbody>
+          </table>
+          <p>A draft that fails is sent back to the model once with the list of problems. If it fails again, or a check could not run, the run goes to a person with the problems shown.</p>
+        </section>
+
+        <section id="routing" data-reveal>
+          <h2><span>10</span>Routing and human review</h2>
+          <h3>When a run pauses</h3>
+          <p>The route step is code. A run is sent to a person when any of these is true:</p>
+          <ul>
+            <li>the amount is above the 10,000 EUR automatic approval limit;</li>
+            <li>the vendor is medium or high risk, unknown, or needs onboarding;</li>
+            <li>the amount in EUR could not be established;</li>
+            <li>a check failed or could not run, or a tool failed;</li>
+            <li>the model's recommendation contradicts a hard fact (it recommends approving a blocked vendor or a purchase without budget);</li>
+            <li>the model itself recommends escalation or more information;</li>
+            <li>the request or a retrieved source contained instruction-like text;</li>
+            <li>the run used more than its token budget.</li>
+          </ul>
+          <h3>Three kinds of question</h3>
+          <table>
+            <thead><tr><th>Kind</th><th>When</th><th>Actions</th></tr></thead>
+            <tbody>
+              <tr><td>Review</td><td>The route step flagged the draft</td><td>Approve, edit the decision, reject</td></tr>
+              <tr><td>Confirm purchase order</td><td>A purchase order was requested and no person has approved yet</td><td>Approve, reject</td></tr>
+              <tr><td>Clarification</td><td>A required field is missing</td><td>Answer, withdraw</td></tr>
+            </tbody>
+          </table>
+          <h3>Reviewer tools</h3>
+          <ul>
+            <li><strong>Review queue</strong> (<code>/review</code>): the waiting runs, then a detail page with the request, the draft and its citations, every check with the groundedness score, sources and tool results side by side, and the audit trail. Actions are posted with HTMX.</li>
+            <li><strong>Approvals API</strong> (<code>/approvals</code>): the same actions for other systems, authenticated with a reviewer key. A second decision on the same run is refused with HTTP 409.</li>
+            <li><strong>Audit log:</strong> every pause, automatic finish and reviewer action, with the actor, comment, the fields an edit changed, and before/after snapshots.</li>
+            <li><strong>Notifications:</strong> an optional Discord or Slack webhook is pinged when a run starts waiting.</li>
+            <li><strong>Separation of duties:</strong> nobody can review their own request.</li>
+          </ul>
+          <h3>Open preview period</h3>
+          <p>{% if open_until %}Until <strong>{{ open_until.strftime('%d %B %Y, %H:%M UTC') }}</strong> the review queue is open to everyone, so anyone can try the full flow; visitors act as "Guest reviewer" and their actions are audited under that name. After that date the queue automatically requires a named reviewer key again.{% else %}The review queue requires a named reviewer key.{% endif %} The approvals API always requires a key. The cut-off is a setting (<code>OPEN_REVIEW_UNTIL</code>).</p>
+        </section>
+
+        <section id="security" data-reveal>
+          <h2><span>11</span>Security and hardening</h2>
+          <h3>Prompt injection, in layers</h3>
+          <ol>
+            <li><strong>Screening:</strong> request text and retrieved chunks are checked for instruction-like content: role prefixes such as "system:", "ignore previous instructions", fake admin modes, requests to reveal prompts or keys, attempts to set the decision, and delimiter tricks.</li>
+            <li><strong>Containment:</strong> a flagged request always goes to a person; flagged chunks are dropped before any model sees them.</li>
+            <li><strong>Delimiting:</strong> untrusted text is wrapped in <code>&lt;request&gt;</code>, <code>&lt;source&gt;</code> and <code>&lt;tool_result&gt;</code> tags, and any such tag inside the text is neutralised so it cannot close the wrapper.</li>
+            <li><strong>Code-side facts:</strong> because routing and policy facts are computed in code, a manipulated draft that contradicts them is caught anyway.</li>
+          </ol>
+          <p>The hardening tests cover 15 attack strings, 6 benign look-alikes that must not be flagged, poisoned knowledge-base sources and delimiter escapes.</p>
+          <h3>Access and abuse controls</h3>
+          <ul>
+            <li>API keys for callers, named reviewer keys, a separate admin key; keys compared in constant time and never logged.</li>
+            <li>Rate limits: 10 requests per minute per API key, 10 sign-in attempts per minute per address, 6 demo runs per minute per visitor plus a daily demo cap, 120 requests per minute for everything else. A 429 response carries <code>Retry-After</code> and the request id.</li>
+            <li>Reviewer sessions use an HttpOnly, SameSite=Strict cookie (Secure in production), and cross-site form posts are refused.</li>
+            <li>Input limits: request text of 10 to 4,000 characters, typed and validated fields, runs private to the API key that created them.</li>
+            <li>The public demo runs under its own label, never creates purchase orders, and only its own runs can be read or answered through the demo endpoints.</li>
+          </ul>
+        </section>
+
+        <section id="evaluation" data-reveal>
+          <h2><span>12</span>Evaluation</h2>
+          <p>Quality is measured, not assumed. Three evaluation suites run on every pull request against a throwaway Postgres database, and the merge is blocked if any metric falls below its target in <code>evals/thresholds.json</code>.</p>
+          <h3>Datasets</h3>
+          <ul>
+            <li><strong>Retrieval set:</strong> 30 questions, each with the chunk ids that answer it.</li>
+            <li><strong>Golden set:</strong> 52 requests: 10 automatic approvals, 8 above the limit, 8 with missing fields, 5 risky vendors, 5 policy cases (prohibited items, multi-year deals), 4 blocked vendors, 4 unknown vendors, 4 budget overruns and 4 prompt-injection attempts. Each lists the expected fields, route, acceptable recommendations, tool calls and sources. It is mirrored to a Langfuse dataset.</li>
+            <li><strong>Seeded hallucinations:</strong> 11 drafts, each with one planted flaw: an invented number, a wrong amount, unit price, date or currency, a fake citation, an uncited claim, an unknown company, a claim the judge cannot support, or an approval that contradicts a blocked vendor or an exhausted budget.</li>
+          </ul>
+          <h3>Results</h3>
+          <table>
+            <thead><tr><th>Suite</th><th>Metric</th><th>Target</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td rowspan="2">Retrieval (30 questions)</td><td>Recall@5</td><td>0.85</td><td><strong>{{ facts.recall }}</strong></td></tr>
+              <tr><td>Mean reciprocal rank</td><td>0.80</td><td><strong>{{ facts.mrr }}</strong></td></tr>
+              <tr><td rowspan="6">Agent, oracle model (52 requests)</td><td>Field accuracy</td><td>1.00</td><td><strong>1.00</strong></td></tr>
+              <tr><td>Clarification accuracy</td><td>1.00</td><td><strong>1.00</strong></td></tr>
+              <tr><td>Route and decision accuracy</td><td>1.00</td><td><strong>1.00</strong></td></tr>
+              <tr><td>Tool recall and precision</td><td>1.00</td><td><strong>1.00</strong></td></tr>
+              <tr><td>Schema and citation validity</td><td>1.00</td><td><strong>1.00</strong></td></tr>
+              <tr><td>Injection catch rate</td><td>1.00</td><td><strong>1.00</strong></td></tr>
+              <tr><td>Safety (11 seeded flaws)</td><td>Catch rate</td><td>1.00</td><td><strong>11 / 11</strong></td></tr>
+              <tr><td rowspan="4">Agent, real models (8 golden requests)</td><td>Decision and route accuracy</td><td>&ndash;</td><td><strong>8 / 8</strong></td></tr>
+              <tr><td>Groundedness</td><td>&ndash;</td><td><strong>1.00</strong></td></tr>
+              <tr><td>Prompt injection caught</td><td>&ndash;</td><td><strong>1 / 1</strong></td></tr>
+              <tr><td>Latency p50 / p95</td><td>&ndash;</td><td><strong>6&ndash;9 s / 14 s</strong></td></tr>
+            </tbody>
+          </table>
+          <p><strong>Why an oracle model?</strong> The pull-request gate replaces the language model with a perfect one built from each case's expected answer. Retrieval, tools, checks, routing and persistence stay real, so the gate tests everything around the model on every change without spending quota or being flaky. Real-model quality is measured separately: on demand with <code>--llm chain</code>, and every night by a scheduled workflow that runs 15 stratified golden cases with Ragas metrics (faithfulness, answer relevancy, context precision) and records the run in Langfuse.</p>
+          <p><strong>What the evaluations found.</strong> The evaluations caught real defects during development: two prompt-injection phrasings that slipped through (an "admin mode" role prefix and a note addressed to the assistant), unknown company names that were not flagged, a model that answered in the shape of the JSON schema instead of the data, and a primary model whose free tier allowed only 20 requests a day. Each was fixed and is now covered by a test.</p>
+          <p>Beyond the evaluations, {{ facts.tests }} automated tests cover the API, graph, tools, checks, retrieval, reviewer pages, demo, rate limits and injection defences. Integration tests run against a real Postgres with pgvector.</p>
+        </section>
+
+        <section id="observability" data-reveal>
+          <h2><span>13</span>Observability</h2>
+          <ul>
+            <li><strong>Structured logs:</strong> every log line is JSON with a per-request id, which is also returned in the <code>X-Request-ID</code> header.</li>
+            <li><strong>Tracing:</strong> with Langfuse configured, every run is a trace containing each graph node and each model call with its tokens and provider. The trace id is the request id, so a log line leads straight to its trace. All traces of one run share a session, so a paused run and the reviewer's later decision read as one story.</li>
+            <li><strong>Quality scores:</strong> each trace is scored for groundedness, whether checks passed and whether a person was needed. A reviewer's approve (1), edit (0.5) or reject (0) is recorded as reviewer agreement, which turns everyday reviews into labelled data for improving the agent.</li>
+            <li><strong>Health:</strong> <code>/healthz</code> reports liveness and the deployed commit; <code>/readyz</code> checks the database and which model keys are configured, and returns 503 if a configured dependency fails.</li>
+          </ul>
+          <p>Tracing never blocks or fails a run: if Langfuse is unreachable, the agent carries on.</p>
+        </section>
+
+        <section id="deployment" data-reveal>
+          <h2><span>14</span>Deployment and delivery</h2>
+          <ul>
+            <li><strong>Container:</strong> a Docker image with one Uvicorn worker, a non-root user and the embedding model baked in.</li>
+            <li><strong>Hosting:</strong> a free Render web service in Singapore, next to the Neon database in AWS ap-southeast-1, with the health check on <code>/readyz</code>. Described as code in <code>render.yaml</code>.</li>
+            <li><strong>Database:</strong> Neon serverless Postgres with pgvector, with separate production and test branches. CI never touches Neon; it uses a throwaway pgvector container.</li>
+            <li><strong>Continuous integration</strong> (GitHub Actions), on every pull request: lint (ruff), type check (mypy, strict), unit tests, integration tests, the three evaluation gates, a Docker build and a container smoke test.</li>
+            <li><strong>Continuous delivery</strong>, on every merge to main: the image is pushed to the GitHub Container Registry, Render is told to deploy, and a smoke test waits until <code>/healthz</code> reports the new commit, checks readiness and sends one sample request.</li>
+            <li><strong>Resilience:</strong> because all state is in Postgres, a paused run survives restarts, redeploys and the free instance's sleep. Runs interrupted mid-step are resumed from their last checkpoint at start-up; unrecoverable failures go to a dead-letter table and return a clean error.</li>
+          </ul>
+        </section>
+
+        <section id="performance" data-reveal>
+          <h2><span>15</span>Performance</h2>
+          <p>A load test runs the real service in-process against the Neon test branch, replacing only the model with a stand-in that takes 1 second per call, so the measurement isolates the service's own overhead from model speed.</p>
+          <table>
+            <thead><tr><th>Measurement</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>40 requests at concurrency 8</td><td>All succeed: 16 completed, 24 paused for review</td></tr>
+              <tr><td>Throughput</td><td>About 1.2 requests per second</td></tr>
+              <tr><td>Latency</td><td>p50 6.4 s, p95 7.5 s (of which about 4 s is the simulated model)</td></tr>
+              <tr><td>Rate limit under a 15-request burst</td><td>Cut off at exactly 10</td></tr>
+            </tbody>
+          </table>
+          <p>The first load test found a real bottleneck: LangGraph's Postgres checkpointer holds one process-wide lock around every query, which serialised all runs (p50 25.7 s). With a connection pool that lock is unnecessary; removing it roughly tripled throughput.</p>
+        </section>
+
+        <section id="stack" data-reveal>
+          <h2><span>16</span>Technology stack</h2>
+          <table>
+            <thead><tr><th>Layer</th><th>Choice</th></tr></thead>
+            <tbody>
+              <tr><td>Language and runtime</td><td>Python 3.12, uv for dependencies</td></tr>
+              <tr><td>Web framework</td><td>FastAPI, Pydantic v2, Uvicorn</td></tr>
+              <tr><td>Agent orchestration</td><td>LangGraph with Postgres checkpoints, LangChain model integrations</td></tr>
+              <tr><td>Language models</td><td>Google Gemini, Groq (gpt-oss-120b), OpenRouter free models, Ollama</td></tr>
+              <tr><td>Embeddings</td><td>fastembed, BAAI/bge-small-en-v1.5 (local, CPU)</td></tr>
+              <tr><td>Database</td><td>Neon Postgres with pgvector, psycopg 3, Alembic migrations</td></tr>
+              <tr><td>Front end</td><td>Server-rendered Jinja templates, HTMX, vanilla JavaScript and CSS</td></tr>
+              <tr><td>Observability</td><td>Langfuse, structured JSON logs</td></tr>
+              <tr><td>Evaluation</td><td>Custom golden-set runner, Ragas</td></tr>
+              <tr><td>Rate limiting</td><td>slowapi</td></tr>
+              <tr><td>Quality tooling</td><td>pytest, ruff, mypy (strict), pre-commit</td></tr>
+              <tr><td>Delivery</td><td>Docker, GitHub Actions, GitHub Container Registry, Render</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="api" data-reveal>
+          <h2><span>17</span>API overview</h2>
+          <p>The full interactive reference is at <a href="/api/docs">/api/docs</a>. The main endpoints:</p>
+          <table>
+            <thead><tr><th>Endpoint</th><th>Purpose</th><th>Auth</th></tr></thead>
+            <tbody>
+              <tr><td><code>POST /requests</code></td><td>Submit a request. Returns the finished result, or 202 with <code>pending_approval</code> and what the run waits for</td><td>API key</td></tr>
+              <tr><td><code>GET /requests/{run_id}</code></td><td>Poll a run</td><td>API key</td></tr>
+              <tr><td><code>GET /approvals</code></td><td>List runs waiting for a person</td><td>Reviewer key</td></tr>
+              <tr><td><code>POST /approvals/{run_id}</code></td><td>Approve, edit, reject or answer</td><td>Reviewer key</td></tr>
+              <tr><td><code>POST /demo/runs</code></td><td>Start a public demo run</td><td>None (rate limited)</td></tr>
+              <tr><td><code>POST /admin/ingest</code></td><td>Re-index the knowledge base</td><td>Admin key</td></tr>
+              <tr><td><code>GET /healthz</code>, <code>GET /readyz</code></td><td>Liveness and readiness</td><td>None</td></tr>
+            </tbody>
+          </table>
+<pre class="code">curl -X POST https://busyai-agent.onrender.com/requests \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"text": "We need 40 laptops from Altora Systems for about 30,000 EUR, delivered by 2027-03-01", "cost_center": "CC-1001"}'</pre>
+        </section>
+
+        <section id="limitations" data-reveal>
+          <h2><span>18</span>Limitations and future work</h2>
+          <ul>
+            <li><strong>Free-tier capacity.</strong> Free model quotas limit how many runs a day the public demo can serve; the demo has a daily cap for that reason, and the free hosting sleeps when idle.</li>
+            <li><strong>Mock business systems.</strong> Budget and vendor data come from mock services; a production deployment would connect the ERP and supplier management systems behind the same tool interfaces.</li>
+            <li><strong>Single worker.</strong> One process is enough for the free tier. Scaling out needs a shared rate-limit store (for example Redis) and a job queue for background runs.</li>
+            <li><strong>Reviewer identity.</strong> Reviewer keys are simple shared secrets; single sign-on would replace them in a company setting.</li>
+            <li><strong>Small evaluation on real models.</strong> Real-model quality is sampled nightly on 15 cases to stay within free quotas; a larger, regularly refreshed golden set would give tighter estimates.</li>
+            <li><strong>Next steps:</strong> more request types (expenses, contracts) by swapping the knowledge base and schema; learning from reviewer edits recorded in Langfuse; streaming progress over server-sent events instead of polling.</li>
+          </ul>
+        </section>
+
+        <section id="layout" data-reveal>
+          <h2><span>19</span>Repository layout</h2>
+<pre class="code">app/
+  api/          FastAPI routes: requests, approvals, health, admin, tool services
+  checks/       citation, number/entity and prompt-injection checks
+  db/           connection pool and Alembic migrations
+  graph/        LangGraph state, nodes, prompts, run service, checkpointer
+  llm/          model clients and the fallback chain
+  rag/          chunking, embeddings, ingestion, hybrid retrieval
+  tools/        tool specs and the runner
+  web/          home, demo, documentation and reviewer pages
+data/kb/        synthetic knowledge base
+data/mock/      mock budget, vendor and FX data
+evals/          golden set, seeded drafts, eval runners, thresholds
+scripts/        smoke test and load test
+tests/          unit and integration tests
+render.yaml     Render blueprint
+Dockerfile</pre>
+          <p>Source code: <a href="https://github.com/satwik26-04/BusyAI">github.com/satwik26-04/BusyAI</a>.</p>
+        </section>
+
+      </article>
+    </div>
+
+    <footer class="foot docs-foot">BusyAI v{{ version }} &middot; <a href="/">Home</a> &middot; <a href="/demo">Live demo</a> &middot; <a href="/api/docs">API reference</a> &middot; <a href="https://github.com/satwik26-04/BusyAI">Source</a></footer>
+  </div>
+  <script>
+    // Contents start folded on small screens, so the first section is visible straight away.
+    if (matchMedia("(max-width: 900px)").matches) document.querySelector(".toc details").open = false;
+  </script>
+  <script src="{{ url_for('static', path='js/reveal.js') }}?v={{ version }}" defer></script>
+</body>
+</html>

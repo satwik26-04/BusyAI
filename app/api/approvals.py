@@ -105,7 +105,9 @@ def list_approvals(
     service: ServiceDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[ApprovalSummary]:
-    return [summarize(r) for r in service.store.list_runs("pending_approval", limit)]
+    # Public demo runs are answered by demo visitors, not by real reviewers.
+    runs = service.store.list_runs("pending_approval", limit, exclude_label="demo")
+    return [summarize(r) for r in runs]
 
 
 @router.get("/{run_id}", response_model=ApprovalDetail)

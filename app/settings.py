@@ -5,6 +5,7 @@ Optional keys stay optional until the milestone that needs them;
 `/readyz` reports which are missing.
 """
 
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -28,6 +29,11 @@ class Settings(BaseSettings):
     admin_api_key: SecretStr | None = None
     # Reviewers as "name:key" pairs, e.g. REVIEWER_KEYS=alice:k1,bob:k2. The name goes in the audit log.
     reviewer_keys: Annotated[list[SecretStr], NoDecode] = Field(default_factory=list)
+    # Until this moment the reviewer pages are open to everyone (as "Guest reviewer"), so the
+    # public can try the whole flow; afterwards a reviewer key is required again. The approvals
+    # API always needs a key. Set to a past date to close early, or later to extend.
+    # 25 days from launch (20 Dec 2026): 14 Jan 2027 00:00 IST.
+    open_review_until: datetime | None = datetime(2027, 1, 13, 18, 30, tzinfo=UTC)
     # Optional Discord or Slack incoming webhook, pinged when a run waits for a person.
     review_webhook_url: SecretStr | None = None
     public_base_url: str = "http://127.0.0.1:8000"
@@ -37,6 +43,11 @@ class Settings(BaseSettings):
     rate_limit_requests: str = "10/minute"
     rate_limit_login: str = "10/minute"
     rate_limit_default: str = "120/minute"
+    rate_limit_demo: str = "6/minute"
+
+    # Public live demo at /demo (no key needed; runs are labelled "demo" and never create POs)
+    demo_enabled: bool = True
+    demo_daily_limit: int = Field(default=150, ge=0)
 
     # Models (fallback order: Gemini -> Groq -> OpenRouter)
     gemini_api_key: SecretStr | None = None
@@ -44,7 +55,8 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr | None = None
 
     # Model ids. Free models change often; these are all overridable.
-    gemini_model: str = "gemini-flash-latest"
+    # flash-lite: the free tier of the full flash model allows only ~20 requests a day.
+    gemini_model: str = "gemini-flash-lite-latest"
     groq_model: str = "openai/gpt-oss-120b"
     openrouter_models: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["z-ai/glm-5.3:free", "google/gemma-4-31b-it:free"]
@@ -103,6 +115,7 @@ class Settings(BaseSettings):
         "test_database_url",
         "langfuse_public_key",
         "langfuse_secret_key",
+        "open_review_until",
         mode="before",
     )
     @classmethod
@@ -138,6 +151,14 @@ class Settings(BaseSettings):
             elif (key := keys.get(name)) is not None and key.get_secret_value():
                 out.append(name)
         return out
+
+    def review_is_open(self, now: datetime | None = None) -> bool:
+        until = self.open_review_until
+        if until is None:
+            return False
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        return (now or datetime.now(UTC)) < until
 
     @property
     def reviewers(self) -> dict[str, str]:

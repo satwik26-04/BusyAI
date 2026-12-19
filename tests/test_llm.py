@@ -4,7 +4,13 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel
 
-from app.llm.client import ChainLLM, LLMUnavailableError, is_transient
+from app.llm.client import (
+    ChainLLM,
+    LLMUnavailableError,
+    is_quota_exhausted,
+    is_transient,
+    unwrap_schema_echo,
+)
 from app.settings import Settings
 
 
@@ -89,6 +95,24 @@ def test_invalid_output_is_repaired_once_with_the_error(settings: Settings) -> N
     assert "did not match the required JSON schema" in a.messages[1][-1].content
 
 
+def test_schema_shaped_answer_is_unwrapped_without_a_repair(settings: Settings) -> None:
+    class EchoModel(StubModel):
+        def invoke(self, messages: Any, config: Any = None) -> Any:
+            self.calls += 1
+            raw = AIMessage('{"description": "", "properties": {"value": 5}}')
+            return {"raw": raw, "parsed": None, "parsing_error": ValueError("bad shape")}
+
+    a = EchoModel([])
+    result = chain(settings, {"a": a}).structured(Answer, "s", "u", purpose="t")
+    assert result.value.value == 5 and not result.call.repaired and a.calls == 1
+
+
+def test_unwrap_leaves_real_answers_alone() -> None:
+    assert unwrap_schema_echo(AIMessage('{"properties": {"a": 1}, "value": 2}')) is None
+    assert unwrap_schema_echo(AIMessage("not json")) is None
+    assert unwrap_schema_echo(None) is None
+
+
 def test_invalid_twice_moves_to_next_provider(settings: Settings) -> None:
     a = StubModel([{"invalid": True}])
     b = StubModel([Answer(value=4)])
@@ -134,3 +158,17 @@ def test_configured_models_follow_chain_and_keys(settings: Settings) -> None:
 )
 def test_is_transient(exc: Exception, expected: bool) -> None:
     assert is_transient(exc) is expected
+
+
+def test_daily_quota_is_not_retried_and_the_model_rests(settings: Settings) -> None:
+    daily = HTTPError(429)
+    daily.args = (
+        "429 quota exceeded, quota_id: GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+    )
+    assert is_quota_exhausted(daily) and not is_transient(daily)
+    a, b = StubModel([daily]), StubModel([Answer(value=2)])
+    llm = chain(settings, {"a": a, "b": b})
+    assert llm.structured(Answer, "s", "u", purpose="t").call.provider == "b"
+    assert a.calls == 1
+    llm.structured(Answer, "s", "u", purpose="t")
+    assert a.calls == 1  # skipped while resting

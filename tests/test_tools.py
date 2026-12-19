@@ -253,7 +253,7 @@ def test_breaker_half_opens_and_recovers(ctx: ToolContext) -> None:
     r.call("t", {}, ctx)
     r.call("t", {}, ctx)
     assert r.call("t", {}, ctx).error_type == "circuit_open"
-    time.sleep(0.06)
+    time.sleep(0.2)  # comfortably past the 0.05 s reset, even with coarse timers
     state["fail"] = False
     assert r.call("t", {}, ctx).ok
     assert r.breakers["t"].state() == "closed"
