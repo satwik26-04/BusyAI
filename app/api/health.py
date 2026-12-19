@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from app import __version__
 from app.api.deps import SettingsDep
 from app.db import pool
+from app.ratelimit import exempt
 from app.settings import Settings
 
 router = APIRouter(tags=["health"])
@@ -49,7 +50,9 @@ class Readiness(BaseModel):
     model_chain: list[str]
 
 
+# Probes are never rate limited: Render polls them, and a 429 would fail a deploy.
 @router.get("/healthz", response_model=Health)
+@exempt
 async def healthz() -> Health:
     return Health(status="ok", version=__version__, commit=build_commit())
 
@@ -89,6 +92,7 @@ def check_models(settings: Settings) -> Check:
 
 
 @router.get("/readyz", response_model=Readiness)
+@exempt
 def readyz(response: Response, settings: SettingsDep) -> Readiness:
     db, kb = check_database(settings)
     checks = {"database": db, "knowledge_base": kb, "models": check_models(settings)}

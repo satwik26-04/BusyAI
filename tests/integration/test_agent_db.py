@@ -3,10 +3,10 @@
 from datetime import date
 
 import pytest
-from langgraph.checkpoint.postgres import PostgresSaver
 
 from app.db import pool
 from app.graph.builder import build_graph
+from app.graph.checkpoint import PooledPostgresSaver
 from app.graph.nodes import Deps
 from app.graph.runtime import make_search
 from app.graph.service import AgentService, PgRunStore, RunNotPendingError
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 
 def _service(settings: Settings, llm: ScriptedLLM) -> AgentService:
-    saver = PostgresSaver(pool.get_pool())
+    saver = PooledPostgresSaver(pool.get_pool())
     saver.setup()
     deps = Deps(settings, llm, get_runner(), make_search(settings), known_vendor_aliases())
     return AgentService(build_graph(deps, saver), PgRunStore())
