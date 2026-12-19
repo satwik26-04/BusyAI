@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local-only design reference (third-party artwork, not ours to redistribute)
 videoframe_*.png
+
+# Eval run outputs
+evals/reports/

@@ -32,7 +32,7 @@ MILESTONES = [
     "Evals and deploy",
     "Hardening",
 ]
-CURRENT_MILESTONE = 1
+CURRENT_MILESTONE = 2
 
 
 @router.get("/", response_class=HTMLResponse)

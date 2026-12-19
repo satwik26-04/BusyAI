@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.api import health
+from app.db import pool
 from app.settings import Settings
 
 
@@ -35,16 +36,18 @@ def test_readyz_without_dependencies_is_ready(client: TestClient) -> None:
     assert body["status"] == "ready"
     assert body["checks"]["database"]["status"] == "not_configured"
     assert body["checks"]["models"]["status"] == "not_configured"
+    assert body["checks"]["knowledge_base"]["status"] == "not_configured"
     assert body["model_chain"] == []
 
 
 def test_readyz_fails_when_database_unreachable(
     client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def refuse(*args: object, **kwargs: object) -> None:
+    def refuse(fn: object) -> None:
         raise psycopg.OperationalError("connection refused to secret-host")
 
-    monkeypatch.setattr(psycopg.AsyncConnection, "connect", refuse)
+    monkeypatch.setattr(pool, "pool_is_open", lambda: True)
+    monkeypatch.setattr(pool, "run", refuse)
     settings.database_url = SecretStr("postgresql://user:pw@secret-host/db")
 
     response = client.get("/readyz")
@@ -57,6 +60,18 @@ def test_readyz_fails_when_database_unreachable(
         "detail": "OperationalError",
     }
     assert "secret-host" not in response.text
+
+
+def test_readyz_reports_empty_knowledge_base(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pool, "pool_is_open", lambda: True)
+    monkeypatch.setattr(pool, "run", lambda fn: {"n": -1})
+    settings.database_url = SecretStr("postgresql://x")
+    body = client.get("/readyz").json()
+    assert body["status"] == "ready"
+    assert body["checks"]["database"]["status"] == "ok"
+    assert body["checks"]["knowledge_base"]["status"] == "not_configured"
 
 
 def test_model_chain_keeps_fallback_order(settings: Settings) -> None:
@@ -75,3 +90,11 @@ def test_service_api_keys_parse_from_csv(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_secrets_are_not_printed(settings: Settings) -> None:
     settings.gemini_api_key = SecretStr("super-secret")
     assert "super-secret" not in repr(settings)
+
+
+def test_blank_env_values_count_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("DATABASE_URL", "  ")
+    s = Settings(_env_file=None)
+    assert s.gemini_api_key is None
+    assert s.database_url is None

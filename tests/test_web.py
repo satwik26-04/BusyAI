@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.settings import Settings
 
 
 def test_home_renders(client: TestClient) -> None:
@@ -24,8 +25,8 @@ def test_openapi_docs_available(client: TestClient) -> None:
     assert "/" not in paths  # web pages stay out of the API schema
 
 
-def test_unhandled_error_returns_clean_envelope() -> None:
-    app: FastAPI = create_app()
+def test_unhandled_error_returns_clean_envelope(settings: Settings) -> None:
+    app: FastAPI = create_app(settings)
 
     @app.get("/boom")
     async def boom() -> None:

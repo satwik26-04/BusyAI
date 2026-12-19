@@ -3,17 +3,22 @@
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api import health
+from app.api import admin, health
+from app.db import pool
+from app.db.migrate import upgrade_to_head
 from app.log import configure_logging, request_id_var
-from app.settings import get_settings
+from app.rag.embeddings import get_embedder
+from app.settings import Settings, get_settings
 from app.web import routes as web
 
 logger = logging.getLogger("app.request")
@@ -22,15 +27,38 @@ STATIC_DIR = Path(__file__).parent / "web" / "static"
 REQUEST_ID_HEADER = "X-Request-ID"
 
 
-def create_app() -> FastAPI:
-    settings = get_settings()
+def _startup(settings: Settings) -> None:
+    if settings.database_url is not None:
+        if settings.run_migrations:
+            try:
+                upgrade_to_head(settings.database_url.get_secret_value())
+            except Exception:
+                # Keep serving: /readyz reports the database as failing until it recovers.
+                logger.exception("database migrations failed at start-up")
+        pool.open_pool(settings)
+    if settings.preload_embeddings:
+        get_embedder(settings)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
     configure_logging(settings.log_level)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        await run_in_threadpool(_startup, settings)
+        try:
+            yield
+        finally:
+            await run_in_threadpool(pool.close_pool)
 
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
         summary="Turns a free-text business request into a validated JSON decision.",
+        lifespan=lifespan,
     )
+    app.dependency_overrides[get_settings] = lambda: settings
 
     @app.middleware("http")
     async def request_context(
@@ -73,6 +101,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(health.router)
+    app.include_router(admin.router)
     app.include_router(web.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
