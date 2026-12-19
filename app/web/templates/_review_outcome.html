@@ -1,0 +1,13 @@
+<div id="outcome" class="outcome {{ 'outcome--error' if error else 'outcome--ok' }}" role="status">
+  {% if error %}
+  <p><strong>Not saved.</strong> {{ error }}</p>
+  {% else %}
+  <p><strong>Saved.</strong> The run is now <span class="pill pill--{{ run.status }}">{{ run.status | replace('_', ' ') }}</span>.</p>
+  {% if run.status == 'pending_approval' %}
+  <p class="muted">It paused again on the next step ({{ (run.pending or {}).get('kind', 'review') | replace('_', ' ') }}). <a href="/review/{{ run.run_id }}">Open it</a>.</p>
+  {% elif run.result and run.result.purchase_order %}
+  <p class="muted">Purchase order {{ (run.result.purchase_order.get('output') or {}).get('po_number', '') }} was created.</p>
+  {% endif %}
+  <p><a href="/review">Back to the queue</a></p>
+  {% endif %}
+</div>

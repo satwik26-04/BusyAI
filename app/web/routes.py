@@ -1,4 +1,4 @@
-"""Server-rendered pages (Jinja). The reviewer page joins these in milestone 5."""
+"""Server-rendered pages (Jinja): the home page. Reviewer pages live in app.web.review."""
 
 from pathlib import Path
 
@@ -10,6 +10,7 @@ from app import __version__
 
 router = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+templates.env.globals.update(version=__version__, zip=zip)
 
 PIPELINE_STEPS = [
     ("Parse", "Free text into a typed RequestSpec; ask when a field is missing."),
@@ -32,7 +33,7 @@ MILESTONES = [
     "Evals and deploy",
     "Hardening",
 ]
-CURRENT_MILESTONE = 4
+CURRENT_MILESTONE = 5
 
 
 @router.get("/", response_class=HTMLResponse)

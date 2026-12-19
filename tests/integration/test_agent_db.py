@@ -62,7 +62,18 @@ def test_pause_survives_a_new_service_instance_and_creates_po(indexed: Settings)
         assert po["ok"] and po["output"]["po_number"].startswith("PO-")
         with pytest.raises(RunNotPendingError):
             second.resume(rec.run_id, {"action": "approve"})
+
+        trail = second.store.audit_trail(rec.run_id)
+        assert [(e.actor, e.action, e.kind) for e in trail] == [
+            ("agent", "paused", "review"),
+            ("finance@example.com", "approve", "review"),
+        ]
+        assert trail[1].after is not None and trail[1].after["status"] == "completed"
+        assert rec.run_id in [r.run_id for r in second.store.list_runs("completed", 500)]
     finally:
+        pool.run(
+            lambda conn: conn.execute("DELETE FROM audit_log WHERE run_id = %s", (rec.run_id,))
+        )
         pool.run(
             lambda conn: conn.execute(
                 "DELETE FROM purchase_orders WHERE run_id = %s", (rec.run_id,)

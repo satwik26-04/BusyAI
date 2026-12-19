@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     service_api_keys: Annotated[list[SecretStr], NoDecode] = Field(default_factory=list)
     admin_api_key: SecretStr | None = None
+    # Reviewers as "name:key" pairs, e.g. REVIEWER_KEYS=alice:k1,bob:k2. The name goes in the audit log.
+    reviewer_keys: Annotated[list[SecretStr], NoDecode] = Field(default_factory=list)
+    # Optional Discord or Slack incoming webhook, pinged when a run waits for a person.
+    review_webhook_url: SecretStr | None = None
+    public_base_url: str = "http://127.0.0.1:8000"
 
     # Models (fallback order: Gemini -> Groq -> OpenRouter)
     gemini_api_key: SecretStr | None = None
@@ -84,6 +89,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "admin_api_key",
+        "review_webhook_url",
         "gemini_api_key",
         "groq_api_key",
         "openrouter_api_key",
@@ -100,7 +106,9 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("service_api_keys", "openrouter_models", "llm_chain", mode="before")
+    @field_validator(
+        "service_api_keys", "reviewer_keys", "openrouter_models", "llm_chain", mode="before"
+    )
     @classmethod
     def _split_keys(cls, value: object) -> object:
         """Accept comma-separated strings, e.g. SERVICE_API_KEYS=key1,key2."""
@@ -123,6 +131,19 @@ class Settings(BaseSettings):
                     out.append(name)
             elif (key := keys.get(name)) is not None and key.get_secret_value():
                 out.append(name)
+        return out
+
+    @property
+    def reviewers(self) -> dict[str, str]:
+        """key -> reviewer name. Entries without a name are called "reviewer"."""
+        out = {}
+        for entry in self.reviewer_keys:
+            raw = entry.get_secret_value()
+            name, sep, key = raw.partition(":")
+            if not sep:
+                name, key = "reviewer", raw
+            if key:
+                out[key] = name.strip() or "reviewer"
         return out
 
 

@@ -1,0 +1,48 @@
+{% extends "_review_base.html" %}
+{% block title %}Queue{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel__head">
+    <h1 class="review__title">Waiting for a person <span class="count">{{ pending|length }}</span></h1>
+    <a class="btn btn--ghost" href="/review">Refresh</a>
+  </div>
+  {% if not pending %}
+  <p class="muted empty">Nothing is waiting. Runs that the checks flag, or that would create a purchase order, appear here.</p>
+  {% else %}
+  <ul class="queue">
+    {% for a in pending %}
+    <li>
+      <a class="queue__item" href="/review/{{ a.id }}">
+        <span class="pill pill--{{ a.kind }}">{{ a.kind | replace('_', ' ') }}</span>
+        <span class="queue__text">{{ a.request_text | truncate(140) }}</span>
+        <span class="queue__meta">
+          {% if a.vendor %}{{ a.vendor }} · {% endif %}
+          {% if a.amount is not none %}{{ '{:,.2f}'.format(a.amount) }} {{ a.currency or '' }} · {% endif %}
+          {% if a.recommendation %}draft: <strong>{{ a.recommendation }}</strong> · {% endif %}
+          from {{ a.requester }} · {{ a.updated_at.strftime('%d %b %H:%M') }} UTC
+        </span>
+        {% if a.reasons %}<span class="queue__why">{{ a.reasons[0] }}{% if a.reasons|length > 1 %} (+{{ a.reasons|length - 1 }} more){% endif %}</span>{% endif %}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+{% if recent %}
+<section class="panel">
+  <h2 class="panel__h2">Recently finished</h2>
+  <ul class="queue queue--compact">
+    {% for r in recent %}
+    <li>
+      <a class="queue__item" href="/review/{{ r.run_id }}">
+        <span class="pill pill--{{ r.status }}">{{ r.status | replace('_', ' ') }}</span>
+        <span class="queue__text">{{ r.request_text | truncate(110) }}</span>
+        <span class="queue__meta">{{ r.updated_at.strftime('%d %b %H:%M') }} UTC</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

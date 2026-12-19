@@ -1,0 +1,19 @@
+{% extends "_review_base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<section class="panel panel--narrow">
+  <span class="tag">Reviewer access</span>
+  <h1 class="review__title">Sign in to the review queue</h1>
+  {% if not configured %}
+  <p class="muted">No reviewers are configured. Set <code>REVIEWER_KEYS</code> (for example <code>alex:long-random-key</code>) and restart the service.</p>
+  {% else %}
+  <p class="muted">Paste the reviewer key you were given. It is kept in a secure cookie for eight hours.</p>
+  <form class="form" method="post" action="/review/login">
+    <label for="key">Reviewer key</label>
+    <input id="key" name="key" type="password" autocomplete="current-password" required maxlength="200">
+    {% if error %}<p class="form__error" role="alert">{{ error }}</p>{% endif %}
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

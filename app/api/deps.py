@@ -3,7 +3,7 @@
 import hmac
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, status
 from pydantic import SecretStr
 
 from app.settings import Settings, get_settings
@@ -48,3 +48,31 @@ def require_api_key(
         )
     assert x_api_key is not None
     return "key-" + hmac.new(b"busyai", x_api_key.encode(), "sha256").hexdigest()[:8]
+
+
+REVIEWER_COOKIE = "busyai_reviewer"
+
+
+def reviewer_for(settings: Settings, key: str | None) -> str | None:
+    """The reviewer name for a key, compared in constant time against every configured key."""
+    if not key:
+        return None
+    found: str | None = None
+    for candidate, name in settings.reviewers.items():
+        if hmac.compare_digest(key.encode(), candidate.encode()):
+            found = name
+    return found
+
+
+def require_reviewer(
+    settings: SettingsDep,
+    x_reviewer_key: Annotated[str | None, Header()] = None,
+    busyai_reviewer: Annotated[str | None, Cookie()] = None,
+) -> str:
+    """Returns the reviewer's name, which is what the audit log records."""
+    if not settings.reviewers:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No reviewers are configured")
+    name = reviewer_for(settings, x_reviewer_key or busyai_reviewer)
+    if name is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing or invalid reviewer key")
+    return name

@@ -638,6 +638,8 @@ class Nodes:
                 "checks": state.get("checks", {}),
                 "facts": state.get("facts", {}),
                 "spec": state.get("spec", {}),
+                "sources": _sources_for_review(state),
+                "tool_results": _tools_for_review(state),
                 "create_po": state.get("create_po", False),
                 "allowed_actions": ["approve", "edit", "reject"],
             }
@@ -680,6 +682,11 @@ class Nodes:
                 "kind": "confirm_purchase_order",
                 "draft": state.get("draft"),
                 "purchase_order": self._po_args(state),
+                "spec": state.get("spec", {}),
+                "facts": state.get("facts", {}),
+                "checks": state.get("checks", {}),
+                "sources": _sources_for_review(state),
+                "tool_results": _tools_for_review(state),
                 "reasons": ["creating a purchase order commits funds and always needs a person"],
                 "allowed_actions": ["approve", "reject"],
             }
@@ -750,6 +757,16 @@ class Nodes:
             "usage": usage_summary(state),
         }
         return {"status": status, "result": result, "events": [_event("finalize", status)]}
+
+
+def _sources_for_review(state: AgentState) -> list[dict[str, Any]]:
+    keys = ("id", "title", "section", "source", "similarity", "content")
+    return [{k: c[k] for k in keys} for c in state.get("retrieved", [])]
+
+
+def _tools_for_review(state: AgentState) -> list[dict[str, Any]]:
+    keys = ("tool", "ok", "args", "output", "error")
+    return [{k: r[k] for k in keys} for r in state.get("tool_results", [])]
 
 
 def _facts_for_model(facts: dict[str, Any]) -> dict[str, Any]:
