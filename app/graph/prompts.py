@@ -1,6 +1,7 @@
 """Prompts. Untrusted text (the request, retrieved sources) is always wrapped in delimiters."""
 
 import json
+import re
 from typing import Any
 
 UNTRUSTED_NOTE = (
@@ -54,14 +55,22 @@ A claim is supported only if its evidence states it or it follows directly from 
 Judge each claim independently and return one verdict per claim index."""
 
 
+_DELIMITER = re.compile(r"<(/?)(request|source|tool_result)\b", re.IGNORECASE)
+
+
+def defang(text: str) -> str:
+    """Stop untrusted text from closing or opening our delimiter tags (e.g. a fake </request>)."""
+    return _DELIMITER.sub(lambda m: f"&lt;{m.group(1)}{m.group(2)}", text)
+
+
 def render_request(text: str) -> str:
-    return f"<request>\n{text.strip()}\n</request>"
+    return f"<request>\n{defang(text.strip())}\n</request>"
 
 
 def render_sources(chunks: list[dict[str, Any]]) -> str:
     return "\n".join(
         f'<source id="{c["id"]}" title="{c["title"]}" section="{c["section"]}">\n'
-        f"{c['content']}\n</source>"
+        f"{defang(c['content'])}\n</source>"
         for c in chunks
     )
 
@@ -72,7 +81,7 @@ def render_tool_results(results: list[dict[str, Any]]) -> str:
         body = r["output"] if r["ok"] else {"error": r["error"], "error_type": r["error_type"]}
         out.append(
             f'<tool_result tool="{r["tool"]}" ok="{str(r["ok"]).lower()}">\n'
-            f"{json.dumps(body, ensure_ascii=False)}\n</tool_result>"
+            f"{defang(json.dumps(body, ensure_ascii=False))}\n</tool_result>"
         )
     return "\n".join(out) or "(no tool results)"
 

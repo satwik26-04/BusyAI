@@ -12,8 +12,10 @@ from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIASGIMiddleware
 
-from app import __version__
+from app import __version__, ratelimit
 from app.api import admin, approvals, health, internal, requests
 from app.db import pool
 from app.db.migrate import upgrade_to_head
@@ -79,6 +81,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.dependency_overrides[get_settings] = lambda: settings
+    # Added before the request-context middleware, so that one stays outermost and a 429 still
+    # carries a request id.
+    app.state.limiter = ratelimit.configure(settings)
+    app.add_exception_handler(RateLimitExceeded, ratelimit.rate_limited)
+    app.add_middleware(SlowAPIASGIMiddleware)
 
     @app.middleware("http")
     async def request_context(

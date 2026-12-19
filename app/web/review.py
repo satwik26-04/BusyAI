@@ -16,6 +16,7 @@ from app.api.approvals import ALLOWED, ApprovalAction, audit_dicts, summarize
 from app.api.deps import REVIEWER_COOKIE, SettingsDep, reviewer_for
 from app.graph.runtime import get_service
 from app.graph.service import AgentService, RunNotPendingError
+from app.ratelimit import login_limit
 from app.web.routes import templates
 
 router = APIRouter(prefix="/review", include_in_schema=False)
@@ -56,6 +57,7 @@ def queue(request: Request, settings: SettingsDep) -> Response:
 
 
 @router.post("/login", response_class=HTMLResponse)
+@login_limit
 def login(
     request: Request, settings: SettingsDep, key: Annotated[str, Form(max_length=200)]
 ) -> Response:

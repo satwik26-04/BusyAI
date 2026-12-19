@@ -3,13 +3,23 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from pydantic import BaseModel, Field
 
 from app.api.deps import require_api_key
 from app.graph.runtime import get_service
 from app.graph.service import AgentService, RunRecord
 from app.graph.state import RunStatus
+from app.ratelimit import requests_limit
 
 router = APIRouter(tags=["requests"])
 
@@ -67,7 +77,9 @@ ServiceDep = Annotated[AgentService, Depends(require_service)]
 
 
 @router.post("/requests", response_model=RunOut)
+@requests_limit
 def submit_request(
+    request: Request,
     body: RequestIn,
     caller: CallerDep,
     service: ServiceDep,

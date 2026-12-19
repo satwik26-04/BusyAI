@@ -74,7 +74,7 @@
           </header>
           <div class="star" aria-hidden="true"><i></i><i></i><i></i></div>
           <p class="card__title">Milestone {{ current_milestone }} of {{ milestones|length }}</p>
-          <p class="card__sub">{{ milestones[current_milestone - 1] }} is live. Next: {{ milestones[current_milestone] }}.</p>
+          <p class="card__sub">{% if current_milestone < milestones|length %}{{ milestones[current_milestone - 1] }} is live. Next: {{ milestones[current_milestone] }}.{% else %}All milestones are live, ending with {{ milestones[-1]|lower }}.{% endif %}</p>
           <ol class="progress">
             {% for m in milestones %}
             <li class="{{ 'is-done' if loop.index <= current_milestone else '' }}" title="{{ loop.index }}. {{ m }}"></li>

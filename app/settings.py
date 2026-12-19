@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     review_webhook_url: SecretStr | None = None
     public_base_url: str = "http://127.0.0.1:8000"
 
+    # Rate limits ("N/second|minute|hour|day"), per API key or client address
+    rate_limit_enabled: bool = True
+    rate_limit_requests: str = "10/minute"
+    rate_limit_login: str = "10/minute"
+    rate_limit_default: str = "120/minute"
+
     # Models (fallback order: Gemini -> Groq -> OpenRouter)
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
@@ -61,7 +67,7 @@ class Settings(BaseSettings):
     # Database (Neon Postgres, pooled connection string)
     database_url: SecretStr | None = None
     db_connect_timeout_s: float = Field(default=10.0, gt=0)
-    db_pool_max_size: int = Field(default=5, ge=1)
+    db_pool_max_size: int = Field(default=10, ge=1)
     run_migrations: bool = True
     # A separate database for integration tests and evals; never the production one.
     test_database_url: SecretStr | None = None
