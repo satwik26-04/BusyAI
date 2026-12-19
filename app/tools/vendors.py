@@ -102,3 +102,9 @@ CHECK_VENDOR_RISK = ToolSpec(
     output_model=CheckVendorRiskOutput,
     fn=check_vendor_risk,
 )
+
+
+def known_vendor_aliases() -> dict[str, list[str]]:
+    """Canonical vendor name -> every way it may be written (used by the entities check)."""
+    _, vendors = _index()
+    return {v["name"]: [v["name"], v["legal_name"], *v["aliases"]] for v in vendors}

@@ -4,7 +4,7 @@ An agentic AI workflow that reads a business request, reasons over several steps
 
 The demo use case is a purchase request assistant: "We need 40 laptops from Vendor X for about 30,000 EUR, delivered by March" goes in, and a validated, cited JSON decision comes out, or the run pauses for a human reviewer. See the full [implementation plan](docs/implementation-plan.md).
 
-**Status:** milestone 3 of 7 (tools). The service serves hybrid search over the synthetic knowledge base and exposes the agent's tools; the agent graph arrives in milestone 4.
+**Status:** milestone 4 of 7 (agent graph). `POST /requests` runs the full agent; the reviewer API and page arrive in milestone 5.
 
 ## Run it locally
 
@@ -24,6 +24,32 @@ Use `python -m app` rather than calling `uvicorn` directly on Windows: it select
 | `/healthz` | Liveness: the process is up |
 | `/readyz` | Readiness: database and model keys; 503 if a configured dependency fails |
 | `/docs` | OpenAPI docs |
+
+## The agent
+
+A LangGraph state machine ([app/graph/](app/graph/)), checkpointed to Postgres after every step:
+
+```text
+parse -> [clarify] -> plan -> act -> draft -> verify -> [revise once] -> route -> [human review] -> [create PO] -> finalize
+                                  \-> abstain (weak retrieval) --------------/
+```
+
+- **parse**: the model fills a `RequestSpec`. Missing required fields (item, quantity, amount, currency, vendor, deadline, cost center, requester) pause the run with a clarifying question; nothing is guessed. `cost_center` and `requester` can come from the API call instead.
+- **plan**: the model proposes search queries and read-only tool calls. Code always adds the policy-required checks (vendor risk, budget, conversion to EUR) and enforces the 8-step cap.
+- **act**: hybrid retrieval plus tool calls; retrieved text that looks like instructions is dropped. Code computes the facts used for routing: amount in EUR, unit price, budget left after the purchase, vendor status.
+- **draft**: the model fills the `Decision` schema (recommendation, summary, reasons with citations, confidence, next actions).
+- **verify**: five checks (schema, citations, groundedness judged by a different model, numbers and entities in plain code, abstain rule). A failure sends the draft back once with the problems listed, then to a human.
+- **route**: code, not the model, decides. A run pauses when the amount is above the 10,000 EUR automatic approval limit, the vendor is medium/high risk or unknown, a check failed or could not run, a tool failed, the model's recommendation contradicts a hard fact (blocked vendor, no budget), or the request or sources contain instruction-like text.
+- **create PO**: only with `create_po: true`, only after a person approved (or confirmed an automatic approval), with an idempotency key.
+
+Models: Gemini Flash first, then Groq `gpt-oss-120b`, then OpenRouter free models, then local Ollama if `OLLAMA_BASE_URL` is set. Transient errors are retried with backoff, invalid JSON is re-asked once with the validation error, then the next provider is tried. The groundedness judge prefers a different provider from the one that drafted.
+
+```bash
+curl -X POST localhost:8000/requests -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"text": "We need 40 laptops from Altora Systems for about 30,000 EUR, delivered by March", "cost_center": "CC-1001"}'
+```
+
+The response is the finished result, or `202` with `status: pending_approval` and a `pending` object describing what the run waits for. `GET /requests/{run_id}` polls; `?wait=false` returns at once and runs in the background. Runs left half-done by a crash or restart are resumed from their last checkpoint at start-up; unrecoverable failures are stored in `dead_letters` and returned as a clean error object.
 
 ## Knowledge base
 
@@ -83,10 +109,13 @@ All settings come from environment variables (see [.env.example](.env.example)).
 
 ```text
 app/
-  api/        # FastAPI routes: health, admin, internal tools (requests and approvals later)
+  api/        # FastAPI routes: requests, health, admin, internal tools
   db/         # connection pool, Alembic migrations
   rag/        # chunking, embeddings, ingestion, hybrid retrieval
   tools/      # tool specs, runner (timeouts, retries, circuit breaker)
+  graph/      # LangGraph state, nodes, prompts, run service
+  llm/        # model clients and the fallback chain
+  checks/     # citation, numbers/entities and prompt-injection checks
   web/        # Jinja templates and static assets
   log.py      # JSON logs with a per-request id
   settings.py # pydantic-settings config

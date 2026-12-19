@@ -32,6 +32,27 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
 
+    # Model ids. Free models change often; these are all overridable.
+    gemini_model: str = "gemini-flash-latest"
+    groq_model: str = "openai/gpt-oss-120b"
+    openrouter_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["z-ai/glm-5.3:free", "google/gemma-4-31b-it:free"]
+    )
+    ollama_base_url: str | None = None  # e.g. http://localhost:11434 for local dev and evals
+    ollama_model: str = "qwen3:8b"
+    # Order of providers for drafting; the judge prefers a different family (see app/llm).
+    llm_chain: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["gemini", "groq", "openrouter", "ollama"]
+    )
+    llm_timeout_s: float = Field(default=60.0, gt=0)
+    llm_retries: int = Field(default=3, ge=1)
+
+    # Agent limits and routing (thresholds mirror data/kb/approval-matrix.md)
+    max_tool_steps: int = Field(default=8, ge=1)
+    max_tokens_per_run: int = Field(default=60_000, ge=1000)
+    auto_approval_limit_eur: float = 10_000
+    groundedness_threshold: float = Field(default=0.8, ge=0, le=1)
+
     # Database (Neon Postgres, pooled connection string)
     database_url: SecretStr | None = None
     db_connect_timeout_s: float = Field(default=10.0, gt=0)
@@ -79,23 +100,30 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("service_api_keys", mode="before")
+    @field_validator("service_api_keys", "openrouter_models", "llm_chain", mode="before")
     @classmethod
     def _split_keys(cls, value: object) -> object:
-        """Accept a comma-separated string, e.g. SERVICE_API_KEYS=key1,key2."""
+        """Accept comma-separated strings, e.g. SERVICE_API_KEYS=key1,key2."""
         if isinstance(value, str):
             return [part.strip() for part in value.split(",") if part.strip()]
         return value
 
     @property
     def configured_models(self) -> list[str]:
-        """Providers with a key set, in fallback order."""
-        chain = [
-            ("gemini", self.gemini_api_key),
-            ("groq", self.groq_api_key),
-            ("openrouter", self.openrouter_api_key),
-        ]
-        return [name for name, key in chain if key is not None and key.get_secret_value()]
+        """Providers that can be used, in fallback order (llm_chain)."""
+        keys = {
+            "gemini": self.gemini_api_key,
+            "groq": self.groq_api_key,
+            "openrouter": self.openrouter_api_key,
+        }
+        out = []
+        for name in self.llm_chain:
+            if name == "ollama":
+                if self.ollama_base_url:
+                    out.append(name)
+            elif (key := keys.get(name)) is not None and key.get_secret_value():
+                out.append(name)
+        return out
 
 
 @lru_cache

@@ -1,6 +1,7 @@
 """FastAPI application factory."""
 
 import logging
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -13,9 +14,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api import admin, health, internal
+from app.api import admin, health, internal, requests
 from app.db import pool
 from app.db.migrate import upgrade_to_head
+from app.graph import runtime
 from app.log import configure_logging, request_id_var
 from app.rag.embeddings import get_embedder
 from app.settings import Settings, get_settings
@@ -36,8 +38,24 @@ def _startup(settings: Settings) -> None:
                 # Keep serving: /readyz reports the database as failing until it recovers.
                 logger.exception("database migrations failed at start-up")
         pool.open_pool(settings)
+        try:
+            service = runtime.init_service(settings)
+        except Exception:
+            logger.exception("agent service could not start; /requests will return 503")
+        else:
+            # Finish runs that a crash or restart left half-done, without blocking start-up.
+            threading.Thread(target=_recover, args=(service,), daemon=True, name="recover").start()
     if settings.preload_embeddings:
         get_embedder(settings)
+
+
+def _recover(service: "runtime.AgentService") -> None:
+    try:
+        resumed = service.recover()
+        if resumed:
+            logger.info("recovered runs", extra={"runs": resumed})
+    except Exception:
+        logger.exception("run recovery failed")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            runtime.reset_service()
             await run_in_threadpool(pool.close_pool)
 
     app = FastAPI(
@@ -103,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(admin.router)
     app.include_router(internal.router)
+    app.include_router(requests.router)
     app.include_router(web.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
