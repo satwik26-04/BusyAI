@@ -14,13 +14,14 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api import admin, health, internal, requests
+from app.api import admin, approvals, health, internal, requests
 from app.db import pool
 from app.db.migrate import upgrade_to_head
 from app.graph import runtime
 from app.log import configure_logging, request_id_var
 from app.rag.embeddings import get_embedder
 from app.settings import Settings, get_settings
+from app.web import review
 from app.web import routes as web
 
 logger = logging.getLogger("app.request")
@@ -123,7 +124,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin.router)
     app.include_router(internal.router)
     app.include_router(requests.router)
+    app.include_router(approvals.router)
     app.include_router(web.router)
+    app.include_router(review.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
 

@@ -1,0 +1,196 @@
+{% extends "_review_base.html" %}
+{% block title %}Run {{ run.run_id[:8] }}{% endblock %}
+{% macro verdict(ok) -%}
+<span class="verdict verdict--{{ 'ok' if ok else ('fail' if ok is sameas false else 'idle') }}">{{ 'pass' if ok else ('fail' if ok is sameas false else 'n/a') }}</span>
+{%- endmacro %}
+{% block content %}
+<section class="panel">
+  <a class="back" href="/review">&larr; Queue</a>
+  <div class="panel__head">
+    <h1 class="review__title">
+      {% if kind %}<span class="pill pill--{{ kind }}">{{ kind | replace('_', ' ') }}</span>{% endif %}
+      <span class="pill pill--{{ run.status }}">{{ run.status | replace('_', ' ') }}</span>
+    </h1>
+    <span class="muted mono">run {{ run.run_id }}</span>
+  </div>
+  <blockquote class="request">{{ run.request_text }}</blockquote>
+  <p class="muted">From <strong>{{ run.requester }}</strong> · {{ run.created_at.strftime('%d %b %Y %H:%M') }} UTC{% if run.create_po %} · asked to create a purchase order{% endif %}</p>
+  {% if reasons %}
+  <ul class="why">
+    {% for r in reasons %}<li>{{ r }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+{% if draft or sources or tools %}
+<div class="review-grid">
+  <section class="panel">
+    <h2 class="panel__h2">Draft decision</h2>
+    {% if draft %}
+    <p class="decision">
+      <span class="pill pill--{{ draft.recommendation }}">{{ draft.recommendation | replace('_', ' ') }}</span>
+      {% if draft.confidence is not none %}<span class="muted">confidence {{ '%.0f'|format(draft.confidence * 100) }}%</span>{% endif %}
+    </p>
+    <p>{{ draft.summary }}</p>
+    <dl class="kv">
+      {% if draft.amount_eur is not none %}<div><dt>Amount (EUR)</dt><dd>{{ '{:,.2f}'.format(draft.amount_eur) }}</dd></div>{% endif %}
+      {% if draft.approval_level %}<div><dt>Approval level</dt><dd>{{ draft.approval_level }}</dd></div>{% endif %}
+    </dl>
+    <ol class="reasons">
+      {% for r in draft.reasons or [] %}
+      <li>
+        {{ r.claim }}
+        <span class="cites">
+          {% for c in r.citations or [] %}<a class="cite" href="#src-{{ c | replace('#', '--') }}">{{ c }}</a>{% endfor %}
+          {% for t in r.tool_refs or [] %}<span class="cite cite--tool">{{ t }}</span>{% endfor %}
+        </span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% if draft.next_actions %}
+    <h3 class="panel__h3">Next actions</h3>
+    <ul class="plain">{% for a in draft.next_actions %}<li>{{ a }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% else %}
+    <p class="muted">No draft yet: the agent is waiting for missing details.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2 class="panel__h2">Checks</h2>
+    {% set g = checks.get('groundedness') or {} %}
+    <ul class="checks">
+      <li><span>Overall</span>{{ verdict(checks.get('passed')) }}</li>
+      <li><span>Schema</span>{{ verdict((checks.get('schema') or {}).get('passed')) }}</li>
+      <li><span>Citations</span>{{ verdict((checks.get('citations') or {}).get('passed')) }}</li>
+      <li><span>Numbers and names</span>{{ verdict((checks.get('numbers') or {}).get('passed')) }}</li>
+      <li>
+        <span>Groundedness</span>
+        {% if g.get('score') is not none %}
+        <span class="score"><meter min="0" max="1" low="0.6" high="0.8" optimum="1" value="{{ g.score }}"></meter> {{ '%.2f'|format(g.score) }}</span>
+        {% else %}<span class="verdict verdict--idle">{{ g.get('skipped') or 'n/a' }}</span>{% endif %}
+      </li>
+      {% set ab = checks.get('abstain') or {} %}
+      <li><span>Best source match</span><span class="mono">{{ '%.2f'|format(ab.best_similarity) if ab.get('best_similarity') is not none else '–' }}{% if ab.get('cutoff') %} / {{ ab.cutoff }}{% endif %}</span></li>
+    </ul>
+    {% if checks.get('problems') %}
+    <h3 class="panel__h3">Problems found</h3>
+    <ul class="plain problems">{% for p in checks.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% set unsupported = (g.get('verdicts') or []) | rejectattr('supported') | list %}
+    {% if unsupported %}
+    <h3 class="panel__h3">Claims the judge could not support</h3>
+    <ul class="plain">{% for v in unsupported %}<li>#{{ v.index + 1 }}: {{ v.explanation }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if facts %}
+    <h3 class="panel__h3">Computed facts</h3>
+    <dl class="kv kv--dense">
+      {% for k, v in facts.items() if k not in ('input_injection_flags', 'draft_provider') and v is not none and v != [] %}
+      <div><dt>{{ k | replace('_', ' ') }}</dt><dd class="mono">{{ '{:,.2f}'.format(v) if v is float else ('{:,}'.format(v) if v is integer and v is not boolean else v) }}</dd></div>
+      {% endfor %}
+    </dl>
+    {% endif %}
+  </section>
+</div>
+
+<div class="review-grid">
+  <section class="panel">
+    <h2 class="panel__h2">Sources <span class="count">{{ sources|length }}</span></h2>
+    {% for s in sources %}
+    <details class="source" id="src-{{ s.id | replace('#', '--') }}">
+      <summary>
+        <span class="mono">{{ s.id }}</span>
+        <span class="muted">{{ s.title }}{% if s.section %} · {{ s.section }}{% endif %}</span>
+        {% if s.similarity is not none %}<span class="sim">{{ '%.2f'|format(s.similarity) }}</span>{% endif %}
+      </summary>
+      {% if s.content %}<pre class="source__body">{{ s.content }}</pre>{% endif %}
+    </details>
+    {% else %}
+    <p class="muted">No sources were retrieved.</p>
+    {% endfor %}
+  </section>
+
+  <section class="panel">
+    <h2 class="panel__h2">Tool results <span class="count">{{ tools|length }}</span></h2>
+    {% for t in tools %}
+    <details class="source">
+      <summary>
+        <span class="mono">{{ t.tool }}</span>
+        {{ verdict(t.ok) }}
+        <span class="muted mono">{{ t.args | tojson }}</span>
+      </summary>
+      <pre class="source__body">{{ (t.output if t.ok else t.error) | tojson(indent=2) }}</pre>
+    </details>
+    {% else %}
+    <p class="muted">No tools were called.</p>
+    {% endfor %}
+    {% if pending.get('purchase_order') %}
+    <h3 class="panel__h3">Purchase order to create</h3>
+    <pre class="source__body">{{ pending.purchase_order | tojson(indent=2) }}</pre>
+    {% endif %}
+  </section>
+</div>
+
+{% endif %}
+
+{% if run.status == 'pending_approval' %}
+<section class="panel panel--action">
+  <h2 class="panel__h2">Your decision</h2>
+  {% if own_request and kind == 'review' %}
+  <p class="form__error">You submitted this request, so another reviewer has to decide it.</p>
+  {% else %}
+  <form class="form" hx-post="/review/{{ run.run_id }}/decide" hx-target="#outcome" hx-swap="outerHTML" hx-disabled-elt="find button">
+    {% if kind == 'clarification' %}
+    <p class="muted">The request is missing details. Fill them in to let the agent continue.</p>
+    <div class="fields">
+      {% for f, q in zip(pending.get('missing_fields', []), pending.get('questions', [])) %}
+      <label for="field_{{ f }}">{{ q }}</label>
+      <input id="field_{{ f }}" name="field_{{ f }}" {% if f == 'deadline' %}type="date"{% elif f in ('quantity', 'amount') %}type="number" step="any" min="0"{% else %}type="text"{% endif %}>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if 'edit' in allowed %}
+    <details class="edit">
+      <summary>Edit the decision before approving</summary>
+      <p class="muted">Change the JSON, then press <em>Save edit</em>. It must still match the Decision schema.</p>
+      <textarea name="decision_json" rows="14" spellcheck="false">{{ draft_json }}</textarea>
+    </details>
+    {% endif %}
+    <label for="comment">Comment <span class="muted">(required to reject)</span></label>
+    <textarea id="comment" name="comment" rows="3" maxlength="2000"></textarea>
+    <div class="actions">
+      {% if 'approve' in allowed %}<button class="btn" type="submit" name="action" value="approve">{{ 'Create purchase order' if kind == 'confirm_purchase_order' else 'Approve' }}</button>{% endif %}
+      {% if 'answer' in allowed %}<button class="btn" type="submit" name="action" value="answer">Send answer</button>{% endif %}
+      {% if 'edit' in allowed %}<button class="btn btn--ghost" type="submit" name="action" value="edit">Save edit</button>{% endif %}
+      {% if 'reject' in allowed %}<button class="btn btn--danger" type="submit" name="action" value="reject">Reject</button>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+  <div id="outcome"></div>
+</section>
+{% elif result %}
+<section class="panel">
+  <h2 class="panel__h2">Outcome</h2>
+  <p>Finished as <span class="pill pill--{{ run.status }}">{{ run.status | replace('_', ' ') }}</span>{% if result.get('review') %} after {{ result.review.get('action') }} by {{ result.review.get('reviewer') }}{% endif %}.</p>
+  {% if result.get('purchase_order') %}<p>Purchase order <strong class="mono">{{ (result.purchase_order.get('output') or {}).get('po_number') }}</strong>.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2 class="panel__h2">Audit trail</h2>
+  {% if audit %}
+  <ol class="audit">
+    {% for e in audit %}
+    <li>
+      <span class="mono muted">{{ e.at[:19] | replace('T', ' ') }}</span>
+      <strong>{{ e.actor }}</strong> {{ e.action | replace('_', ' ') }}{% if e.kind %} <span class="muted">({{ e.kind | replace('_', ' ') }})</span>{% endif %}
+      {% if e.comment %}<q>{{ e.comment }}</q>{% endif %}
+      {% if e.changes %}<span class="muted">changed: {{ e.changes | join(', ') }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="muted">No entries yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

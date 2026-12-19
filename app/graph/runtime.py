@@ -10,6 +10,7 @@ from app.graph.builder import build_graph
 from app.graph.nodes import Deps, SearchFn
 from app.graph.service import AgentService, PgRunStore
 from app.llm.client import ChainLLM
+from app.notify import make_notifier
 from app.rag.embeddings import get_embedder
 from app.rag.retrieval import RetrievedChunk, hybrid_search
 from app.settings import Settings
@@ -55,6 +56,7 @@ def init_service(settings: Settings) -> AgentService:
                 build_graph(deps, checkpointer),
                 PgRunStore(),
                 models_available=lambda: bool(llm.providers()),
+                notify=make_notifier(settings),
             )
         return _service
 

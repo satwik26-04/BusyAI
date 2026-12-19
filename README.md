@@ -4,7 +4,7 @@ An agentic AI workflow that reads a business request, reasons over several steps
 
 The demo use case is a purchase request assistant: "We need 40 laptops from Vendor X for about 30,000 EUR, delivered by March" goes in, and a validated, cited JSON decision comes out, or the run pauses for a human reviewer. See the full [implementation plan](docs/implementation-plan.md).
 
-**Status:** milestone 4 of 7 (agent graph). `POST /requests` runs the full agent; the reviewer API and page arrive in milestone 5.
+**Status:** milestone 5 of 7 (human approval). `POST /requests` runs the full agent; risky runs wait in a reviewer queue at `/review`.
 
 ## Run it locally
 
@@ -23,6 +23,7 @@ Use `python -m app` rather than calling `uvicorn` directly on Windows: it select
 | `/` | Overview page with live service status |
 | `/healthz` | Liveness: the process is up |
 | `/readyz` | Readiness: database and model keys; 503 if a configured dependency fails |
+| `/review` | Reviewer queue and decision pages (reviewer key) |
 | `/docs` | OpenAPI docs |
 
 ## The agent
@@ -50,6 +51,29 @@ curl -X POST localhost:8000/requests -H "X-API-Key: $KEY" -H "Content-Type: appl
 ```
 
 The response is the finished result, or `202` with `status: pending_approval` and a `pending` object describing what the run waits for. `GET /requests/{run_id}` polls; `?wait=false` returns at once and runs in the background. Runs left half-done by a crash or restart are resumed from their last checkpoint at start-up; unrecoverable failures are stored in `dead_letters` and returned as a clean error object.
+
+## Human review
+
+A run that pauses waits for a person. There are three kinds of question:
+
+| Kind | When | Actions |
+| --- | --- | --- |
+| `review` | The route step flagged the draft (over the limit, risky vendor, failed check, ...) | approve, edit, reject |
+| `confirm_purchase_order` | `create_po` was asked for and no person has approved yet | approve, reject |
+| `clarification` | A required field is missing | answer, reject |
+
+Reviewers are configured as `REVIEWER_KEYS=alex:key1,sam:key2`. The name, never the request body, is what the audit log and the purchase order record, and nobody can approve a request they submitted.
+
+- **Page**: `/review` lists waiting runs. The detail page shows the request, the draft with its citations, every check and the groundedness score, the sources and tool results side by side, and the audit trail. Actions post with HTMX. The key is kept in an HttpOnly, `SameSite=Strict` cookie (`Secure` in production), and cross-site posts are refused.
+- **API**: `GET /approvals`, `GET /approvals/{run_id}` (with the audit trail) and `POST /approvals/{run_id}` with `{"action": "approve" | "edit" | "reject" | "answer", "comment", "decision", "fields"}`, authenticated with `X-Reviewer-Key`. A reject needs a comment. A second decision on the same run gets `409`.
+- **Audit log**: the `audit_log` table records every pause, automatic finish and reviewer action, with the actor, the comment, which decision fields an edit changed, and before/after snapshots.
+- **Notifications**: set `REVIEW_WEBHOOK_URL` to a Discord or Slack incoming webhook to be pinged with a link whenever a run starts waiting. A failing webhook never blocks the run.
+
+```bash
+curl localhost:8000/approvals -H "X-Reviewer-Key: $REVIEWER_KEY"
+curl -X POST localhost:8000/approvals/$RUN_ID -H "X-Reviewer-Key: $REVIEWER_KEY" \
+  -H "Content-Type: application/json" -d '{"action": "reject", "comment": "Split into two orders"}'
+```
 
 ## Knowledge base
 
@@ -109,14 +133,15 @@ All settings come from environment variables (see [.env.example](.env.example)).
 
 ```text
 app/
-  api/        # FastAPI routes: requests, health, admin, internal tools
+  api/        # FastAPI routes: requests, approvals, health, admin, internal tools
   db/         # connection pool, Alembic migrations
   rag/        # chunking, embeddings, ingestion, hybrid retrieval
   tools/      # tool specs, runner (timeouts, retries, circuit breaker)
   graph/      # LangGraph state, nodes, prompts, run service
   llm/        # model clients and the fallback chain
   checks/     # citation, numbers/entities and prompt-injection checks
-  web/        # Jinja templates and static assets
+  web/        # Jinja pages (home, reviewer queue), HTMX, static assets
+  notify.py   # Discord/Slack ping when a run waits for a reviewer
   log.py      # JSON logs with a per-request id
   settings.py # pydantic-settings config
   main.py     # app factory, request-id middleware, error envelope

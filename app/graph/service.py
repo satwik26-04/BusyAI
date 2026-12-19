@@ -63,7 +63,22 @@ class RunStore(Protocol):
     ) -> None: ...
     def dead_letter(self, run_id: str, stage: str, exc: BaseException) -> None: ...
     def stale_running(self, older_than_s: int) -> list[str]: ...
-    def list(self, status: RunStatus | None, limit: int) -> list[RunRecord]: ...
+    def list_runs(self, status: RunStatus | None, limit: int) -> list[RunRecord]: ...
+    def audit(self, entry: "AuditEntry") -> None: ...
+    def audit_trail(self, run_id: str) -> list["AuditEntry"]: ...
+
+
+@dataclass
+class AuditEntry:
+    run_id: str
+    actor: str
+    action: str
+    kind: str | None = None
+    comment: str | None = None
+    changes: list[str] | None = None
+    before: dict[str, Any] | None = None
+    after: dict[str, Any] | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class PgRunStore:
@@ -156,7 +171,7 @@ class PgRunStore:
         )
         return [r["run_id"] for r in rows]
 
-    def list(self, status: RunStatus | None, limit: int) -> list[RunRecord]:
+    def list_runs(self, status: RunStatus | None, limit: int) -> list[RunRecord]:
         rows = pool.run(
             lambda conn: conn.execute(
                 f"SELECT {self.COLUMNS} FROM runs "  # noqa: S608 - fixed column list
@@ -166,6 +181,34 @@ class PgRunStore:
         )
         return [RunRecord(**r) for r in rows]
 
+    def audit(self, entry: AuditEntry) -> None:
+        pool.run(
+            lambda conn: conn.execute(
+                "INSERT INTO audit_log (run_id, actor, action, kind, comment, changes, before, after) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    entry.run_id,
+                    entry.actor,
+                    entry.action,
+                    entry.kind,
+                    entry.comment,
+                    Jsonb(entry.changes) if entry.changes is not None else None,
+                    Jsonb(entry.before) if entry.before is not None else None,
+                    Jsonb(entry.after) if entry.after is not None else None,
+                ),
+            )
+        )
+
+    def audit_trail(self, run_id: str) -> list[AuditEntry]:
+        rows = pool.run(
+            lambda conn: conn.execute(
+                "SELECT run_id, actor, action, kind, comment, changes, before, after, created_at "
+                "FROM audit_log WHERE run_id = %s ORDER BY created_at, id",
+                (run_id,),
+            ).fetchall()
+        )
+        return [AuditEntry(**r) for r in rows]
+
 
 class MemoryRunStore:
     """In-process store for unit tests."""
@@ -173,6 +216,7 @@ class MemoryRunStore:
     def __init__(self) -> None:
         self.runs: dict[str, RunRecord] = {}
         self.dead: list[tuple[str, str, str]] = []
+        self.audits: list[AuditEntry] = []
         self._lock = threading.Lock()
 
     def create(self, rec: RunRecord) -> None:
@@ -213,9 +257,15 @@ class MemoryRunStore:
             if r.status == "running" and (now - r.updated_at).total_seconds() > older_than_s
         ]
 
-    def list(self, status: RunStatus | None, limit: int) -> list[RunRecord]:
+    def list_runs(self, status: RunStatus | None, limit: int) -> list[RunRecord]:
         rows = [r for r in self.runs.values() if status is None or r.status == status]
         return sorted(rows, key=lambda r: r.updated_at, reverse=True)[:limit]
+
+    def audit(self, entry: AuditEntry) -> None:
+        self.audits.append(entry)
+
+    def audit_trail(self, run_id: str) -> list[AuditEntry]:
+        return [a for a in self.audits if a.run_id == run_id]
 
 
 class Graph(Protocol):
@@ -229,10 +279,12 @@ class AgentService:
         graph: Graph,
         store: RunStore,
         models_available: Callable[[], bool] = lambda: True,
+        notify: Callable[[RunRecord], None] | None = None,
     ) -> None:
         self.graph = graph
         self.store = store
         self.models_available = models_available
+        self.notify = notify
         self._pending_inputs: dict[str, dict[str, Any]] = {}  # runs started in the background
 
     @staticmethod
@@ -283,13 +335,34 @@ class AgentService:
         initial = self._pending_inputs.pop(run_id)
         self._drive(run_id, initial, stage="start")
 
-    def resume(self, run_id: str, answer: dict[str, Any]) -> RunRecord:
+    def resume(self, run_id: str, answer: dict[str, Any], actor: str | None = None) -> RunRecord:
+        """Answer a paused run. `actor` (the authenticated reviewer) overrides answer['reviewer']."""
         rec = self.store.get(run_id)
         if rec is None:
             raise RunNotFoundError(run_id)
         if not self.store.claim_pending(run_id):
             raise RunNotPendingError(f"run {run_id} is {rec.status}, not pending_approval")
-        return self._drive(run_id, Command(resume=answer), stage="resume")
+        answer = {**answer, "reviewer": actor or answer.get("reviewer") or "reviewer"}
+        before = rec.pending or {}
+        after = self._drive(run_id, Command(resume=answer), stage="resume")
+        before_draft = before.get("draft") or {}
+        after_draft = (
+            (after.result or {}).get("decision") or (after.pending or {}).get("draft") or {}
+        )
+        self._audit(
+            AuditEntry(
+                run_id=run_id,
+                actor=answer["reviewer"],
+                action=str(answer.get("action")),
+                kind=before.get("kind"),
+                comment=answer.get("comment") or None,
+                changes=diff_fields(before_draft, after_draft)
+                + [f"spec.{k}" for k in sorted(answer.get("fields") or {})],
+                before={"draft": before_draft, "missing_fields": before.get("missing_fields")},
+                after={"status": after.status, "decision": after_draft},
+            )
+        )
+        return after
 
     def recover(self, older_than_s: int = 120) -> list[str]:
         """Continue runs left 'running' by a crash or restart, from their last checkpoint."""
@@ -333,13 +406,35 @@ class AgentService:
                     **snapshot.interrupts[0].value,
                 }
                 self.store.save(run_id, "pending_approval", pending=pending)
+                self._audit(
+                    AuditEntry(
+                        run_id=run_id,
+                        actor="agent",
+                        action="paused",
+                        kind=pending.get("kind"),
+                        comment="; ".join(pending.get("reasons") or pending.get("questions") or []),
+                    )
+                )
             else:
                 values = snapshot.values
                 status: RunStatus = values.get("status") or "completed"
                 self.store.save(run_id, status, result=values.get("result"))
+                if stage != "resume":
+                    self._audit(AuditEntry(run_id=run_id, actor="agent", action=f"auto_{status}"))
         rec = self.store.get(run_id)
         assert rec is not None
+        if rec.status == "pending_approval" and self.notify is not None:
+            try:
+                self.notify(rec)
+            except Exception:
+                logger.exception("review notification failed", extra={"run_id": run_id})
         return rec
+
+    def _audit(self, entry: AuditEntry) -> None:
+        try:
+            self.store.audit(entry)
+        except Exception:
+            logger.exception("audit write failed", extra={"run_id": entry.run_id})
 
     def _fail(self, run_id: str, stage: str, exc: BaseException, code: str, message: str) -> None:
         self.store.save(run_id, "failed", error=_error(code, message, stage=stage))
@@ -347,6 +442,13 @@ class AgentService:
             self.store.dead_letter(run_id, stage, exc)
         except Exception:
             logger.exception("could not write dead letter", extra={"run_id": run_id})
+
+
+def diff_fields(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """Top-level decision fields that differ (what a reviewer's edit changed)."""
+    if not before or not after:
+        return []
+    return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 
 
 def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
