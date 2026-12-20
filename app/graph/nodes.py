@@ -62,6 +62,33 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+FLAGGED_CONFIDENCE_CAP = 0.5
+
+
+def guard_flagged_draft(decision: Decision, flagged: bool) -> tuple[Decision, bool]:
+    """Code, not the model, has the last word on a request that tried to instruct the assistant.
+
+    The screen flags the request before drafting and the route step always sends it to a person.
+    This also keeps the draft itself honest: whatever the model wrote, a flagged request is never
+    shown as an approval, and its confidence is capped.
+    """
+    if not flagged:
+        return decision, False
+    changes: dict[str, Any] = {
+        "confidence": min(decision.confidence, FLAGGED_CONFIDENCE_CAP),
+    }
+    overridden = decision.recommendation == "approve"
+    if overridden:
+        changes["recommendation"] = "escalate"
+    note = "Flagged for manual review: the request contains instructions aimed at the assistant."
+    if "flagged" not in decision.summary.lower():
+        changes["summary"] = f"{note} {decision.summary}"
+    action = "Check the request text with the requester before acting on it."
+    if action not in decision.next_actions:
+        changes["next_actions"] = [action, *decision.next_actions]
+    return decision.model_copy(update=changes), overridden
+
+
 def _event(node: str, message: str, **data: Any) -> dict[str, Any]:
     return {"at": _now(), "node": node, "message": message, **data}
 
@@ -406,6 +433,7 @@ class Nodes:
                 state, f"token budget of {self.s.max_tokens_per_run} used up"
             )
         feedback = state.get("checks", {}).get("problems") if state.get("revisions") else None
+        flagged = bool(state.get("facts", {}).get("input_injection_flags"))
         try:
             result = self.d.llm.structured(
                 Decision,
@@ -417,6 +445,7 @@ class Nodes:
                     _facts_for_model(state.get("facts", {})),
                     state["text"],
                     feedback=feedback,
+                    flagged=flagged,
                 ),
                 purpose="draft" if not state.get("revisions") else "draft_revision",
             )
@@ -424,11 +453,17 @@ class Nodes:
             update = self._fallback_draft(state, "no model was available to draft a decision")
             update["llm_calls"] = [{"purpose": "draft", "ok": False, "error": str(exc)[:300]}]
             return update
+        decision, overridden = guard_flagged_draft(result.value, flagged)
+        events = [_event("draft", "draft ready", recommendation=decision.recommendation)]
+        if overridden:
+            events.append(
+                _event("draft", "approval overridden: request contains injected instructions")
+            )
         return {
-            "draft": result.value.model_dump(),
+            "draft": decision.model_dump(),
             "facts": {**state.get("facts", {}), "draft_provider": result.call.provider},
             "llm_calls": [c.to_dict() for c in result.calls],
-            "events": [_event("draft", "draft ready", recommendation=result.value.recommendation)],
+            "events": events,
         }
 
     def _fallback_draft(self, state: AgentState, why: str) -> dict[str, Any]:
