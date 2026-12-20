@@ -4,11 +4,11 @@ An agentic AI workflow that reads a free-text business request, reasons over sev
 
 | | |
 | --- | --- |
-| **Live application** | <https://busyai-agent.onrender.com> |
-| **Live demo** (no sign-up) | <https://busyai-agent.onrender.com/demo> |
-| **Project documentation** | <https://busyai-agent.onrender.com/docs> |
-| **API reference** | <https://busyai-agent.onrender.com/api/docs> |
-| **Review queue** | <https://busyai-agent.onrender.com/review> (open to everyone until 14 January 2027, then reviewer key only) |
+| **Live application** | <https://busyai-omk0.onrender.com> |
+| **Live demo** (no sign-up) | <https://busyai-omk0.onrender.com/demo> |
+| **Project documentation** | <https://busyai-omk0.onrender.com/docs> |
+| **API reference** | <https://busyai-omk0.onrender.com/api/docs> |
+| **Review queue** | <https://busyai-omk0.onrender.com/review> (open to everyone until 14 January 2027, then reviewer key only) |
 
 The service runs on a free Render instance that sleeps after 15 minutes without traffic, so the first visit after a quiet spell takes about a minute to load.
 
@@ -42,7 +42,7 @@ The design principle is that **the model proposes and code decides**. Language m
 
 The purchase domain is a stand-in: swapping the knowledge base, tools and output schema adapts the same pipeline to expense claims, contract reviews or access requests. Every component runs on a free tier with no credit card.
 
-The full write-up, with the design, every pipeline step, evaluation method and results, is on the [project documentation page](https://busyai-agent.onrender.com/docs). The original [implementation plan](docs/implementation-plan.md) is in the repository.
+The full write-up, with the design, every pipeline step, evaluation method and results, is on the [project documentation page](https://busyai-omk0.onrender.com/docs). The original [implementation plan](docs/implementation-plan.md) is in the repository.
 
 ## Features
 
@@ -112,7 +112,7 @@ The evaluations found real defects during development, each now covered by a tes
 
 ## Try it
 
-**In the browser.** Open the [live demo](https://busyai-agent.onrender.com/demo) and pick one of seven scenarios, each taking a different path: a routine order approved automatically, a large order paused for a reviewer, a SaaS subscription billed in USD, a vendor on the watch list, a blocked vendor, a request with a missing cost center, and a prompt-injection attempt. Demo runs never create purchase orders and are rate limited per visitor.
+**In the browser.** Open the [live demo](https://busyai-omk0.onrender.com/demo) and pick one of seven scenarios, each taking a different path: a routine order approved automatically, a large order paused for a reviewer, a SaaS subscription billed in USD, a vendor on the watch list, a blocked vendor, a request with a missing cost center, and a prompt-injection attempt. Demo runs never create purchase orders and are rate limited per visitor.
 
 **Over the API** (`$URL` is the service, `$KEY` one of `SERVICE_API_KEYS`):
 
@@ -275,7 +275,7 @@ With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set (Langfuse Cloud, Japan 
 
 ## Deployment
 
-[render.yaml](render.yaml) describes one free Render web service (`busyai-agent`, so the URL is `https://busyai-agent.onrender.com`) built from the Dockerfile, in Singapore next to the Neon database, with the health check on `/readyz` and automatic deploys off. One-time setup:
+[render.yaml](render.yaml) describes one free Render web service (live at `https://busyai-omk0.onrender.com`; Render adds the suffix because `busyai` is taken) built from the Dockerfile, in Singapore next to the Neon database, with the health check on `/readyz` and automatic deploys off. One-time setup:
 
 1. In Render, **New > Blueprint**, pick this repository, and enter the secret values it asks for (`DATABASE_URL`, the model keys, `SERVICE_API_KEYS`, `ADMIN_API_KEY`, `REVIEWER_KEYS`, Langfuse keys).
 2. Copy the service's deploy hook URL into the GitHub secret `RENDER_DEPLOY_HOOK_URL`, its public URL into the repository variable `RENDER_URL`, and one of the service API keys into the secret `SMOKE_API_KEY`.
