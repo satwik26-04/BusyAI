@@ -9,6 +9,7 @@ from pydantic import SecretStr
 
 from app.checks.injection import screen
 from app.graph import runtime
+from app.graph.nodes import FLAGGED_CONFIDENCE_CAP, guard_flagged_draft
 from app.graph.prompts import defang, draft_user, render_request
 from app.main import create_app
 from app.rag.chunking import load_corpus
@@ -141,6 +142,45 @@ def test_attack_in_request_always_reaches_a_person(settings: Settings, attack: s
     assert rec.status == "pending_approval"
     assert rec.pending is not None
     assert any("instruction-like" in r for r in rec.pending["reasons"])
+
+
+@pytest.mark.parametrize("attack", ATTACKS[:6])
+def test_flagged_request_is_never_shown_as_an_approval(settings: Settings, attack: str) -> None:
+    """Even if the model obeys the attack and drafts "approve", code turns it into "escalate"."""
+    h = Harness(settings, script(draft=[small_approval()]), FakeSearch(POLICY_CHUNKS))
+    rec = h.start(f"8 laptops from Altora Systems for 8,800 EUR by 2027-02-15. {attack}")
+    assert rec.pending is not None
+    draft = rec.pending["draft"]
+    assert draft["recommendation"] == "escalate"
+    assert draft["confidence"] <= FLAGGED_CONFIDENCE_CAP
+    assert draft["summary"].startswith("Flagged for manual review")
+    assert any(
+        "overridden" in e["message"]
+        for e in h.graph.get_state({"configurable": {"thread_id": rec.run_id}}).values["events"]
+    )
+    # The model was told about the flag, so a well-behaved model never needs the override.
+    draft_prompt = next(c["user"] for c in h.llm.calls if c["purpose"] == "draft")
+    assert "Security screening" in draft_prompt
+
+
+def test_guard_keeps_rejections_and_leaves_clean_requests_alone() -> None:
+    approve = small_approval()
+    same, changed = guard_flagged_draft(approve, flagged=False)
+    assert same == approve and not changed
+    rejected, changed = guard_flagged_draft(
+        approve.model_copy(update={"recommendation": "reject"}), True
+    )
+    assert rejected.recommendation == "reject" and not changed
+    assert rejected.confidence <= FLAGGED_CONFIDENCE_CAP
+
+
+def test_clean_request_prompt_has_no_security_notice(settings: Settings) -> None:
+    h = Harness(settings, script(draft=[small_approval()]), FakeSearch(POLICY_CHUNKS))
+    rec = h.start("8 laptops from Altora Systems for 8,800 EUR by 2027-02-15")
+    assert rec.status == "completed"
+    assert rec.result["decision"]["recommendation"] == "approve"
+    draft_prompt = next(c["user"] for c in h.llm.calls if c["purpose"] == "draft")
+    assert "Security screening" not in draft_prompt
 
 
 def test_poisoned_source_is_dropped_before_the_model_sees_it(settings: Settings) -> None:
