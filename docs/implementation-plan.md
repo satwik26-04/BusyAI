@@ -154,28 +154,6 @@ One Docker image runs on a Render free web service, and GitHub Actions only depl
 
 **Cold starts.** Render’s free service sleeps after 15 minutes without traffic and takes about a minute to wake. That is fine for a demo; say so in the README. Paused approvals are safe because their state is in Neon, not in memory.
 
-## Sign-up and install checklist
-
-Seven free accounts and six installs; none needs a credit card. Keep every key in a local `.env` file that is git-ignored.
-
-**Accounts to create (in this order)**
-
-- [x] **GitHub**: create a repo, ideally public for unlimited Actions minutes.
-- [x] **Google AI Studio** (aistudio.google.com): create an API key; note the free limits it shows for your project.
-- [x] **Groq** (console.groq.com): create an API key.
-- [x] **OpenRouter** (openrouter.ai): create an API key; no top-up needed.
-- [x] **Neon** (neon.com): create a project, run `CREATE EXTENSION vector;`, copy the pooled connection string.
-- [ ] **Langfuse Cloud** (cloud.langfuse.com): create a project on the Hobby plan, copy the public and secret keys.
-- [ ] **Render** (render.com): sign in with GitHub. Create the web service later, in milestone 6.
-
-**Install on your laptop**
-
-- [ ] Python 3.12
-- [ ] `uv` (Python package and environment manager)
-- [ ] Git
-- [ ] Docker Desktop
-- [ ] Ollama, then `ollama pull gemma4` or a Qwen model that fits your RAM (8 GB or more recommended)
-- [x] VS Code or any editor, with the Python and Ruff extensions
 
 Python libraries come from `pyproject.toml` with one `uv sync`: `langgraph`, `langgraph-checkpoint-postgres`, `langchain-google-genai`, `langchain-groq`, `langchain-openai`, `fastapi`, `uvicorn`, `pydantic-settings`, `psycopg[binary]`, `pgvector`, `sqlalchemy`, `alembic`, `fastembed`, `tenacity`, `slowapi`, `langfuse`, `ragas`, `pytest`, `httpx`, `jinja2`.
 
