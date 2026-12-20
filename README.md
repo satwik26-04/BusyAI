@@ -1,10 +1,15 @@
 # BusyAI
 
+[![BusyAI demo video: watch the agent decide a real purchase request](https://img.youtube.com/vi/KeuHfa8m9M0/maxresdefault.jpg)](https://youtu.be/KeuHfa8m9M0)
+
+<p align="center"><a href="https://youtu.be/KeuHfa8m9M0">Watch the 58-second demo video on YouTube</a></p>
+
 An agentic AI workflow that reads a free-text business request, reasons over several steps, retrieves company knowledge, calls external tools and returns a structured, cited decision. Anything risky or uncertain is handed to a person before an answer leaves the system.
 
 | | |
 | --- | --- |
 | **Live application** | <https://busyai-omk0.onrender.com> |
+| **Demo video** | <https://youtu.be/KeuHfa8m9M0> |
 | **Live demo** (no sign-up) | <https://busyai-omk0.onrender.com/demo> |
 | **Project documentation** | <https://busyai-omk0.onrender.com/docs> |
 | **API reference** | <https://busyai-omk0.onrender.com/api/docs> |
