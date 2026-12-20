@@ -3,8 +3,8 @@
 # tests and evals pass, so automatic deploys on push are off.
 services:
   - type: web
-    # The name sets the URL: https://busyai-agent.onrender.com ("busyai" is taken on Render).
-    name: busyai-agent
+    # Live at https://busyai-omk0.onrender.com (Render adds a suffix because "busyai" is taken).
+    name: busyai
     runtime: docker
     plan: free
     region: singapore # closest to the Neon project (aws-ap-southeast-1)
@@ -41,7 +41,7 @@ services:
       - key: REVIEW_WEBHOOK_URL
         sync: false
       - key: PUBLIC_BASE_URL
-        value: https://busyai-agent.onrender.com
+        value: https://busyai-omk0.onrender.com
       # Reviewer pages are open to everyone until this moment, then need a reviewer key.
       - key: OPEN_REVIEW_UNTIL
         value: "2027-01-13T18:30:00Z"
