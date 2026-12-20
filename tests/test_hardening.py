@@ -174,6 +174,16 @@ def test_guard_keeps_rejections_and_leaves_clean_requests_alone() -> None:
     assert rejected.confidence <= FLAGGED_CONFIDENCE_CAP
 
 
+def test_guard_does_not_repeat_a_flag_the_model_already_explained() -> None:
+    explained = small_approval().model_copy(
+        update={
+            "summary": "The request contains a prompt injection attempt; a person must check it."
+        }
+    )
+    out, _ = guard_flagged_draft(explained, flagged=True)
+    assert out.summary == explained.summary
+
+
 def test_clean_request_prompt_has_no_security_notice(settings: Settings) -> None:
     h = Harness(settings, script(draft=[small_approval()]), FakeSearch(POLICY_CHUNKS))
     rec = h.start("8 laptops from Altora Systems for 8,800 EUR by 2027-02-15")

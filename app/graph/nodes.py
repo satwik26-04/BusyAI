@@ -81,7 +81,10 @@ def guard_flagged_draft(decision: Decision, flagged: bool) -> tuple[Decision, bo
     if overridden:
         changes["recommendation"] = "escalate"
     note = "Flagged for manual review: the request contains instructions aimed at the assistant."
-    if "flagged" not in decision.summary.lower():
+    said = decision.summary.lower()
+    if not any(
+        word in said for word in ("flagged", "injection", "injected", "aimed at the assistant")
+    ):
         changes["summary"] = f"{note} {decision.summary}"
     action = "Check the request text with the requester before acting on it."
     if action not in decision.next_actions:
